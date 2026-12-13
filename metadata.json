@@ -1,0 +1,5 @@
+{
+  "name": "MyMessages",
+  "description": "Simple messaging app migrated from iOS Swift (MessageKit) to React.",
+  "requestFramePermissions": []
+}
