@@ -167,7 +167,7 @@ export function App() {
         </label>
 
         <div className="conversation-list">
-          {filteredConversations.length ? filteredConversations.map((conversation, index) => {
+          {filteredConversations.length ? filteredConversations.map((conversation) => {
             const lastMessage = conversation.messages[conversation.messages.length - 1];
             const selected = conversation.id === activeId;
             return (
