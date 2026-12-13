@@ -1,9 +1,16 @@
-import { FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ContactManagerDialog } from './components/ContactManagerDialog';
 import { currentUser, initialConversations } from './data/initialMessages';
-import { ChatMessage, Conversation } from './types/messages';
+import { samplePhotos } from './data/samplePhotos';
+import { CHAT_WALLPAPERS, ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
+import { ChatMessage, Conversation, ConversationFilter, PhotoAttachment, VoiceNoteAttachment } from './types/messages';
+import { getContactDisplayName, getContactProfile, getInitials } from './utils/contacts';
+import { downloadConversationExport } from './utils/exportConversation';
 
 const STORAGE_KEY = 'mymessages.conversations.v1';
 const THEME_KEY = 'mymessages.theme.v1';
+const WALLPAPER_KEY = 'mymessages.wallpaper.v1';
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉'] as const;
 
 function readConversations(): Conversation[] {
   try {
@@ -25,9 +32,16 @@ function readTheme(): 'light' | 'dark' {
   }
 }
 
-function initials(name: string) {
-  return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('');
+function readWallpaper(): ChatWallpaperId {
+  try {
+    const saved = localStorage.getItem(WALLPAPER_KEY);
+    return isValidWallpaperId(saved) ? saved : 'default';
+  } catch {
+    return 'default';
+  }
 }
+
+const initials = getInitials;
 
 function formatTime(value: string) {
   const date = new Date(value);
@@ -45,7 +59,14 @@ function formatListTime(value?: string) {
     : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date);
 }
 
-function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron'; size?: number }) {
+function formatDuration(totalSeconds: number) {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette'; size?: number }) {
   const paths: Record<string, ReactNode> = {
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
@@ -58,6 +79,24 @@ function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 
     back: <path d="m15 18-6-6 6-6" />,
     message: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" /></>,
     chevron: <path d="m9 18 6-6-6-6" />,
+    check: <path d="M5 12.5 9.5 17 19 7.5" />,
+    checkDouble: <><path d="M2.5 12.5 7 17l9.5-9.5" /><path d="M9.5 16.5 11 18l10.5-10.5" /></>,
+    image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="m21 16-5-5-6 6-2-2-5 5" /></>,
+    close: <path d="M18 6 6 18M6 6l12 12" />,
+    mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7" /></>,
+    stop: <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" />,
+    play: <path d="M7.5 5.5 18.5 12l-11 6.5V5.5Z" fill="currentColor" stroke="none" />,
+    pause: <><rect x="6.5" y="5.5" width="3.5" height="13" rx="1" fill="currentColor" stroke="none" /><rect x="14" y="5.5" width="3.5" height="13" rx="1" fill="currentColor" stroke="none" /></>,
+    trash: <><path d="M3 6h18M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6M18.5 6l-.8 13.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9L5.5 6" /></>,
+    pin: <path d="m14 4 6 6-2 2-2.5-.5-4 4 .5 3.5-1.5 1.5-4-4-4 4 4-4-4-4L5 11l3.5.5 4-4L12 5l2-1Z" />,
+    archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4" /></>,
+    mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
+    rotateCcw: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></>,
+    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
+    ban: <><circle cx="12" cy="12" r="9" /><path d="m6.2 6.2 11.6 11.6" /></>,
+    download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></>,
+    fileText: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><path d="M16 13H8M16 17H8M10 9H8" /></>,
+    palette: <><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -66,15 +105,212 @@ function Avatar({ name, large = false }: { name: string; large?: boolean }) {
   return <div className={large ? 'avatar avatar-large' : 'avatar'} aria-label={name}>{initials(name) || '?'}</div>;
 }
 
+function VoiceNotePlayer({
+  voiceNote,
+  isPlaying,
+  progress,
+  onToggle,
+  variant = 'incoming',
+}: {
+  voiceNote: VoiceNoteAttachment;
+  isPlaying: boolean;
+  progress: number;
+  onToggle: () => void;
+  variant?: 'incoming' | 'outgoing' | 'staged';
+}) {
+  const displayTime = isPlaying
+    ? formatDuration(Math.round(voiceNote.durationSec * progress))
+    : formatDuration(voiceNote.durationSec);
+
+  return (
+    <div className={`voice-note voice-note-${variant}`}>
+      <button
+        type="button"
+        className="voice-play-button"
+        onClick={onToggle}
+        aria-label={isPlaying ? 'Pause voice note' : 'Play voice note'}
+      >
+        <Icon name={isPlaying ? 'pause' : 'play'} size={14} />
+      </button>
+      <div className="voice-waveform" aria-hidden="true">
+        {voiceNote.waveform.map((height, idx) => {
+          const barThreshold = (idx + 0.5) / voiceNote.waveform.length;
+          const active = progress >= barThreshold;
+          return (
+            <span
+              key={idx}
+              className={`voice-bar ${active ? 'voice-bar-active' : ''}`}
+              style={{ height: `${Math.round(height * 100)}%` }}
+            />
+          );
+        })}
+      </div>
+      <span className="voice-duration">{displayTime}</span>
+    </div>
+  );
+}
+
+function PhotoImage({ photo, className }: { photo: PhotoAttachment; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className={`photo-fallback ${className ?? ''}`} role="img" aria-label={photo.alt}>
+        <Icon name="image" size={20} />
+        <span>{photo.alt}</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      src={photo.url}
+      alt={photo.alt}
+      className={className}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function readImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 960;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(result);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.onerror = () => resolve(result);
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function createContactReply(userText: string, hasPhoto: boolean, hasVoiceNote: boolean): string {
+  const lower = userText.trim().toLowerCase();
+  if (hasVoiceNote && !lower) {
+    const voiceReplies = [
+      'Got your voice note — loud and clear!',
+      'Just listened to your voice message, thanks!',
+      'Heard you! Totally makes sense.',
+    ];
+    return voiceReplies[Math.floor(Date.now() / 1000) % voiceReplies.length];
+  }
+  if (hasVoiceNote) {
+    return 'Thanks for the voice note and message!';
+  }
+  if (hasPhoto && !lower) {
+    const photoReplies = [
+      'Great shot! Looks awesome.',
+      'Love that photo — thanks for sharing!',
+      'Whoa, really nice view!',
+    ];
+    return photoReplies[Math.floor(Date.now() / 1000) % photoReplies.length];
+  }
+  if (hasPhoto) {
+    return 'Nice photo! Thanks for sending that over.';
+  }
+  if (/\b(hi|hello|hey|yo|hiya)\b/.test(lower)) {
+    return 'Hey! Good to hear from you — how are things going?';
+  }
+  if (/\b(bye|see ya|later|goodnight|gn)\b/.test(lower)) {
+    return 'Talk soon! Take care.';
+  }
+  if (/\b(thanks|thank you|thx)\b/.test(lower)) {
+    return 'Anytime! Let me know if you need anything else.';
+  }
+  if (lower.includes('?')) {
+    return 'Good question — let me check on that and get right back to you.';
+  }
+  const replies = [
+    'Got it, makes total sense!',
+    'Sounds good to me 👍',
+    'Nice — thanks for the update!',
+    'Totally agree with that.',
+  ];
+  return replies[userText.length % replies.length];
+}
+
+const DEFAULT_WAVEFORM = [
+  0.34, 0.56, 0.78, 0.45, 0.92, 0.64, 0.42, 0.74, 0.88, 0.51, 0.39, 0.81,
+  0.96, 0.63, 0.48, 0.72, 0.55, 0.84, 0.67, 0.44, 0.69, 0.53, 0.38, 0.46,
+];
+
+const FILTER_OPTIONS: { id: ConversationFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'pinned', label: 'Pinned' },
+  { id: 'archived', label: 'Archived' },
+];
+
 export function App() {
   const [conversations, setConversations] = useState<Conversation[]>(readConversations);
-  const [activeId, setActiveId] = useState<string | null>(conversations[0]?.id ?? null);
+  const [activeId, setActiveId] = useState<string | null>(
+    () => conversations.find((item) => !item.archived)?.id ?? conversations[0]?.id ?? null,
+  );
   const [query, setQuery] = useState('');
+  const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
   const [draft, setDraft] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
+  const [wallpaper, setWallpaper] = useState<ChatWallpaperId>(readWallpaper);
+  const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [openPickerId, setOpenPickerId] = useState<string | null>(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
+  const [contactsDialogOpen, setContactsDialogOpen] = useState(false);
+  const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
+  const [typingByConversation, setTypingByConversation] = useState<Record<string, boolean>>({});
+  const [photoTrayOpen, setPhotoTrayOpen] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<PhotoAttachment | null>(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState<PhotoAttachment | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingElapsedMs, setRecordingElapsedMs] = useState(0);
+  const [recordingBars, setRecordingBars] = useState<number[]>(DEFAULT_WAVEFORM);
+  const [pendingVoiceNote, setPendingVoiceNote] = useState<VoiceNoteAttachment | null>(null);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [voiceProgress, setVoiceProgress] = useState(0);
+  const [pinnedDrawerOpen, setPinnedDrawerOpen] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const highlightTimerRef = useRef<number | null>(null);
+  const timersRef = useRef<number[]>([]);
+  const replyTimersRef = useRef<Record<string, number[]>>({});
+  const recordingIntervalRef = useRef<number | null>(null);
+  const recordingStartRef = useRef<number>(0);
+  const playbackIntervalRef = useRef<number | null>(null);
+  const activeIdRef = useRef<string | null>(activeId);
+  activeIdRef.current = activeId;
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      Object.values(replyTimersRef.current).forEach((ids) =>
+        ids.forEach((timerId) => window.clearTimeout(timerId)),
+      );
+      if (recordingIntervalRef.current !== null) window.clearInterval(recordingIntervalRef.current);
+      if (playbackIntervalRef.current !== null) window.clearInterval(playbackIntervalRef.current);
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations)); } catch { /* Storage is optional. */ }
@@ -85,42 +321,407 @@ export function App() {
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* Storage is optional. */ }
   }, [theme]);
 
+  useEffect(() => {
+    try { localStorage.setItem(WALLPAPER_KEY, wallpaper); } catch { /* Storage is optional. */ }
+  }, [wallpaper]);
+
+  useEffect(() => {
+    if (!openPickerId && !photoTrayOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (openPickerId && !target?.closest('[data-reaction-scope]')) {
+        setOpenPickerId(null);
+      }
+      if (photoTrayOpen && !target?.closest('[data-photo-tray-scope]')) {
+        setPhotoTrayOpen(false);
+      }
+      if (headerMenuOpen && !target?.closest('[data-header-menu-scope]')) {
+        setHeaderMenuOpen(false);
+      }
+      if (wallpaperMenuOpen && !target?.closest('[data-wallpaper-scope]')) {
+        setWallpaperMenuOpen(false);
+      }
+      if (sidebarMenuOpen && !target?.closest('[data-sidebar-menu-scope]')) {
+        setSidebarMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenPickerId(null);
+        setPhotoTrayOpen(false);
+        setHeaderMenuOpen(false);
+        setWallpaperMenuOpen(false);
+        setSidebarMenuOpen(false);
+        setLightboxPhoto(null);
+        setContactsDialogOpen(false);
+        setPinnedDrawerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openPickerId, photoTrayOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
+
   const activeConversation = conversations.find((item) => item.id === activeId) ?? null;
+  const activeDisplayName = activeConversation ? getContactDisplayName(activeConversation) : '';
+  const activeProfile = activeConversation ? getContactProfile(activeConversation) : null;
+  const pinnedMessages = useMemo(
+    () => (activeConversation?.messages ?? []).filter((message) => Boolean(message.pinned)),
+    [activeConversation],
+  );
+  const featuredPinnedMessage = pinnedMessages.length > 0 ? pinnedMessages[pinnedMessages.length - 1] : null;
+  const isActiveContactTyping = activeConversation && !activeConversation.blocked
+    ? Boolean(typingByConversation[activeConversation.id])
+    : false;
   const filteredConversations = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    if (!normalized) return conversations;
-    return conversations.filter((conversation) =>
-      conversation.contactName.toLowerCase().includes(normalized) ||
-      conversation.messages.some((message) => message.text.toLowerCase().includes(normalized)),
-    );
-  }, [conversations, query]);
+    const byTab = conversations.filter((conversation) => {
+      if (conversationFilter === 'archived') return Boolean(conversation.archived);
+      if (conversation.archived) return false;
+      if (conversationFilter === 'unread') return (conversation.unreadCount ?? 0) > 0;
+      if (conversationFilter === 'pinned') return Boolean(conversation.pinned);
+      return true;
+    });
+    const sorted = [...byTab].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+    if (!normalized) return sorted;
+    return sorted.filter((conversation) => {
+      const profile = getContactProfile(conversation);
+      return (
+        profile.displayName.toLowerCase().includes(normalized) ||
+        profile.originalName.toLowerCase().includes(normalized) ||
+        profile.handle.toLowerCase().includes(normalized) ||
+        conversation.messages.some((message) => message.text.toLowerCase().includes(normalized))
+      );
+    });
+  }, [conversations, conversationFilter, query]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [activeId, activeConversation?.messages.length]);
+  }, [activeId, activeConversation?.messages.length, isActiveContactTyping]);
+
+  const stopPlayback = () => {
+    if (playbackIntervalRef.current !== null) {
+      window.clearInterval(playbackIntervalRef.current);
+      playbackIntervalRef.current = null;
+    }
+    setPlayingVoiceId(null);
+    setVoiceProgress(0);
+  };
+
+  const toggleVoicePlayback = (voiceId: string, durationSec: number) => {
+    if (playingVoiceId === voiceId) {
+      stopPlayback();
+      return;
+    }
+    stopPlayback();
+    setPlayingVoiceId(voiceId);
+    setVoiceProgress(0);
+    const durationMs = Math.max(1000, durationSec * 1000);
+    const startedAt = Date.now();
+    playbackIntervalRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const ratio = Math.min(1, elapsed / durationMs);
+      setVoiceProgress(ratio);
+      if (ratio >= 1) {
+        stopPlayback();
+      }
+    }, 50);
+  };
+
+  const stopRecordingTimer = () => {
+    if (recordingIntervalRef.current !== null) {
+      window.clearInterval(recordingIntervalRef.current);
+      recordingIntervalRef.current = null;
+    }
+  };
+
+  const startRecording = () => {
+    if (isRecording) return;
+    stopPlayback();
+    setPhotoTrayOpen(false);
+    setPendingVoiceNote(null);
+    setRecordingElapsedMs(0);
+    setRecordingBars(DEFAULT_WAVEFORM);
+    setIsRecording(true);
+    recordingStartRef.current = Date.now();
+
+    recordingIntervalRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - recordingStartRef.current;
+      setRecordingElapsedMs(elapsed);
+      setRecordingBars((prev) => [
+        ...prev.slice(1),
+        Number((0.28 + Math.random() * 0.7).toFixed(2)),
+      ]);
+      if (elapsed >= 60000) {
+        stopRecordingTimer();
+      }
+    }, 140);
+  };
+
+  const cancelRecording = () => {
+    stopRecordingTimer();
+    setIsRecording(false);
+    setRecordingElapsedMs(0);
+  };
+
+  const buildRecordedVoiceNote = (): VoiceNoteAttachment => {
+    const elapsed = Math.max(1000, Date.now() - recordingStartRef.current);
+    return {
+      durationSec: Math.max(1, Math.min(60, Math.round(elapsed / 1000))),
+      waveform: [...recordingBars],
+    };
+  };
+
+  const finishRecordingToStage = () => {
+    if (!isRecording) return;
+    stopRecordingTimer();
+    const recorded = buildRecordedVoiceNote();
+    setIsRecording(false);
+    setRecordingElapsedMs(0);
+    setPendingVoiceNote(recorded);
+  };
 
   const selectConversation = (id: string) => {
     setActiveId(id);
     setMobileChatOpen(true);
+    setOpenPickerId(null);
+    setPhotoTrayOpen(false);
+    setHeaderMenuOpen(false);
+    setWallpaperMenuOpen(false);
+    setPinnedDrawerOpen(false);
+    setHighlightedMessageId(null);
+    cancelRecording();
+    stopPlayback();
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id && (conversation.unreadCount ?? 0) > 0
+          ? { ...conversation, unreadCount: 0 }
+          : conversation,
+      ),
+    );
+  };
+
+  const toggleConversationPin = (id: string) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id ? { ...conversation, pinned: !conversation.pinned } : conversation,
+      ),
+    );
+    setHeaderMenuOpen(false);
+  };
+
+  const toggleConversationUnread = (id: string) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, unreadCount: (conversation.unreadCount ?? 0) > 0 ? 0 : 1 }
+          : conversation,
+      ),
+    );
+    setHeaderMenuOpen(false);
+  };
+
+  const toggleConversationArchive = (id: string) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, archived: !conversation.archived, pinned: conversation.archived ? conversation.pinned : false }
+          : conversation,
+      ),
+    );
+    setHeaderMenuOpen(false);
+  };
+
+  const handleSelectPhoto = (photo: PhotoAttachment) => {
+    setPendingPhoto(photo);
+    setPhotoTrayOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const url = await readImageAsDataUrl(file);
+      if (url) {
+        const cleanName = file.name.replace(/\.[^/.]+$/, '') || 'Uploaded photo';
+        handleSelectPhoto({ url, alt: cleanName });
+      }
+    } catch {
+      // Ignore unreadable files
+    }
+  };
+
+  const toggleReaction = (messageId: string, emoji: string) => {
+    if (!activeId) return;
+    setConversations((items) =>
+      items.map((conversation) => {
+        if (conversation.id !== activeId) return conversation;
+        return {
+          ...conversation,
+          messages: conversation.messages.map((message) => {
+            if (message.messageId !== messageId) return message;
+            const currentReactions = { ...(message.reactions ?? {}) };
+            const existingUsers = currentReactions[emoji] ?? [];
+            const hasReacted = existingUsers.includes(currentUser.senderId);
+            const nextUsers = hasReacted
+              ? existingUsers.filter((id) => id !== currentUser.senderId)
+              : [...existingUsers, currentUser.senderId];
+            if (nextUsers.length > 0) {
+              currentReactions[emoji] = nextUsers;
+            } else {
+              delete currentReactions[emoji];
+            }
+            return {
+              ...message,
+              reactions: Object.keys(currentReactions).length > 0 ? currentReactions : undefined,
+            };
+          }),
+        };
+      }),
+    );
+    setOpenPickerId(null);
+  };
+
+  const toggleMessagePin = (messageId: string) => {
+    if (!activeId) return;
+    setConversations((items) =>
+      items.map((conversation) => {
+        if (conversation.id !== activeId) return conversation;
+        return {
+          ...conversation,
+          messages: conversation.messages.map((message) => {
+            if (message.messageId !== messageId) return message;
+            const nextPinned = !message.pinned;
+            return {
+              ...message,
+              pinned: nextPinned || undefined,
+              pinnedAt: nextPinned ? new Date().toISOString() : undefined,
+            };
+          }),
+        };
+      }),
+    );
+  };
+
+  const jumpToMessage = (messageId: string) => {
+    const node = messageRefs.current[messageId];
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setPinnedDrawerOpen(false);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedMessageId(messageId);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(null);
+    }, 1800);
   };
 
   const sendMessage = (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || !activeId) return;
+    const photo = pendingPhoto;
+    let voiceNote = pendingVoiceNote;
+    if (isRecording) {
+      stopRecordingTimer();
+      voiceNote = buildRecordedVoiceNote();
+      setIsRecording(false);
+      setRecordingElapsedMs(0);
+    }
+    if ((!text && !photo && !voiceNote) || !activeId || activeConversation?.blocked) return;
+    const conversationId = activeId;
+    const messageId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const message: ChatMessage = {
       sender: currentUser,
-      messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      messageId,
       sentDate: new Date().toISOString(),
       text,
+      photo: photo ?? undefined,
+      voiceNote: voiceNote ?? undefined,
+      status: 'sent',
     };
     setConversations((items) => items.map((conversation) =>
-      conversation.id === activeId
+      conversation.id === conversationId
         ? { ...conversation, messages: [...conversation.messages, message] }
         : conversation,
     ));
     setDraft('');
+    setPendingPhoto(null);
+    setPendingVoiceNote(null);
+    setPhotoTrayOpen(false);
+    stopPlayback();
     if (inputRef.current) inputRef.current.style.height = 'auto';
+
+    const updateStatus = (nextStatus: 'delivered' | 'read') => {
+      setConversations((items) =>
+        items.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: conversation.messages.map((item) =>
+                  item.messageId === messageId ? { ...item, status: nextStatus } : item,
+                ),
+              }
+            : conversation,
+        ),
+      );
+    };
+
+    timersRef.current.push(
+      window.setTimeout(() => updateStatus('delivered'), 600),
+      window.setTimeout(() => updateStatus('read'), 1600),
+    );
+
+    const existingReplyTimers = replyTimersRef.current[conversationId] ?? [];
+    existingReplyTimers.forEach((timerId) => window.clearTimeout(timerId));
+
+    const replyText = createContactReply(text, Boolean(photo), Boolean(voiceNote));
+    const contactName = activeDisplayName || 'Contact';
+    const typingStartDelay = 1900;
+    const typingDuration = Math.min(2400, 1200 + replyText.length * 18);
+
+    const startTypingTimer = window.setTimeout(() => {
+      setTypingByConversation((prev) => ({ ...prev, [conversationId]: true }));
+    }, typingStartDelay);
+
+    const finishReplyTimer = window.setTimeout(() => {
+      const replyMessage: ChatMessage = {
+        sender: {
+          senderId: conversationId === 'john-smith' ? 'other' : `contact-${conversationId}`,
+          displayName: contactName,
+        },
+        messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        sentDate: new Date().toISOString(),
+        text: replyText,
+      };
+      setTypingByConversation((prev) => ({ ...prev, [conversationId]: false }));
+      setConversations((items) =>
+        items.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: [...conversation.messages, replyMessage],
+                unreadCount:
+                  activeIdRef.current === conversationId
+                    ? 0
+                    : (conversation.unreadCount ?? 0) + 1,
+              }
+            : conversation,
+        ),
+      );
+    }, typingStartDelay + typingDuration);
+
+    replyTimersRef.current[conversationId] = [startTypingTimer, finishReplyTimer];
   };
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -130,15 +731,112 @@ export function App() {
     }
   };
 
+  const clearAsyncActivity = () => {
+    timersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    timersRef.current = [];
+    Object.values(replyTimersRef.current).forEach((ids) =>
+      ids.forEach((timerId) => window.clearTimeout(timerId)),
+    );
+    replyTimersRef.current = {};
+    setTypingByConversation({});
+    cancelRecording();
+    stopPlayback();
+    setPendingPhoto(null);
+    setPendingVoiceNote(null);
+    setDraft('');
+    setOpenPickerId(null);
+    setPhotoTrayOpen(false);
+    setHeaderMenuOpen(false);
+    setWallpaperMenuOpen(false);
+    setSidebarMenuOpen(false);
+    setContactsDialogOpen(false);
+    setPinnedDrawerOpen(false);
+    setHighlightedMessageId(null);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    setLightboxPhoto(null);
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+  };
+
+  const openContactsDialog = (contactId?: string | null) => {
+    setOpenPickerId(null);
+    setPhotoTrayOpen(false);
+    setHeaderMenuOpen(false);
+    setSidebarMenuOpen(false);
+    setSelectedContactId(contactId ?? activeId ?? conversations[0]?.id ?? null);
+    setContactsDialogOpen(true);
+  };
+
+  const updateContactNickname = (id: string, nickname: string) => {
+    const cleaned = nickname.trim();
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, nickname: cleaned || undefined }
+          : conversation,
+      ),
+    );
+  };
+
+  const toggleContactBlock = (id: string) => {
+    const target = conversations.find((item) => item.id === id);
+    const willBlock = !target?.blocked;
+    if (willBlock) {
+      const pendingReplyTimers = replyTimersRef.current[id] ?? [];
+      pendingReplyTimers.forEach((timerId) => window.clearTimeout(timerId));
+      delete replyTimersRef.current[id];
+      setTypingByConversation((prev) => ({ ...prev, [id]: false }));
+      if (id === activeId) {
+        cancelRecording();
+        setPhotoTrayOpen(false);
+      }
+    }
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, blocked: willBlock }
+          : conversation,
+      ),
+    );
+  };
+
+  const openChatFromContacts = (id: string) => {
+    selectConversation(id);
+    setContactsDialogOpen(false);
+  };
+
+  const resetDemoData = () => {
+    clearAsyncActivity();
+    setConversations(initialConversations);
+    setActiveId(initialConversations[0]?.id ?? null);
+    setConversationFilter('all');
+    setQuery('');
+    setMobileChatOpen(false);
+  };
+
+  const clearAllHistory = () => {
+    clearAsyncActivity();
+    setConversations([]);
+    setActiveId(null);
+    setConversationFilter('all');
+    setQuery('');
+    setMobileChatOpen(false);
+  };
+
   const createConversation = () => {
     const name = window.prompt('Contact name');
     const cleanName = name?.trim();
     if (!cleanName) return;
     const id = `contact-${Date.now()}`;
-    const next: Conversation = { id, contactName: cleanName, title: cleanName, messages: [] };
+    const next: Conversation = { id, contactName: cleanName, title: cleanName, blocked: false, messages: [] };
     setConversations((items) => [next, ...items]);
-    setActiveId(id);
-    setMobileChatOpen(true);
+    setSelectedContactId(id);
+    if (!contactsDialogOpen) {
+      setActiveId(id);
+      setMobileChatOpen(true);
+    }
     setQuery('');
   };
 
@@ -148,16 +846,66 @@ export function App() {
         <div className="brand-row">
           <div className="brand-mark"><Icon name="message" size={21} /></div>
           <span className="brand-name">mellow<span>.</span></span>
-          <button className="icon-button theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title="Toggle theme">
-            <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
-          </button>
+          <div className="brand-actions" data-sidebar-menu-scope>
+            <button
+              type="button"
+              className={`icon-button ${contactsDialogOpen ? 'attach-button-active' : ''}`}
+              onClick={() => openContactsDialog(activeId)}
+              aria-label="Search and manage contacts"
+              title="Contacts"
+            >
+              <Icon name="users" size={17} />
+            </button>
+            <button
+              type="button"
+              className={`icon-button ${sidebarMenuOpen ? 'attach-button-active' : ''}`}
+              onClick={() => setSidebarMenuOpen((open) => !open)}
+              aria-label="Reset or clear conversation history"
+              aria-expanded={sidebarMenuOpen}
+              title="Reset or clear history"
+            >
+              <Icon name="rotateCcw" size={17} />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title="Toggle theme"
+            >
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
+            {sidebarMenuOpen && (
+              <div className="header-menu sidebar-header-menu" role="menu" aria-label="Conversation history options">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header-menu-item"
+                  onClick={resetDemoData}
+                >
+                  <Icon name="rotateCcw" size={14} />
+                  <span>Reset demo data</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header-menu-item header-menu-item-danger"
+                  onClick={clearAllHistory}
+                  disabled={conversations.length === 0}
+                >
+                  <Icon name="trash" size={14} />
+                  <span>Clear all history</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <button className="new-message-button" onClick={createConversation}><Icon name="plus" size={17} /> New message</button>
 
         <div className="sidebar-section-heading">
           <span>MESSAGES</span>
-          <span className="conversation-count">{conversations.length}</span>
+          <span className="conversation-count">{filteredConversations.length}</span>
         </div>
 
         <label className="search-box">
@@ -166,20 +914,85 @@ export function App() {
           {query && <button type="button" className="clear-search" onClick={() => setQuery('')} aria-label="Clear search">×</button>}
         </label>
 
+        <div className="conversation-filter-bar" role="tablist" aria-label="Filter conversations">
+          {FILTER_OPTIONS.map((option) => {
+            const active = conversationFilter === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`conversation-filter-tab ${active ? 'conversation-filter-tab-active' : ''}`}
+                onClick={() => setConversationFilter(option.id)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="conversation-list">
           {filteredConversations.length ? filteredConversations.map((conversation) => {
+            const displayName = getContactDisplayName(conversation);
             const lastMessage = conversation.messages[conversation.messages.length - 1];
             const selected = conversation.id === activeId;
+            const contactTyping = !conversation.blocked && Boolean(typingByConversation[conversation.id]);
+            const unreadCount = conversation.unreadCount ?? 0;
             return (
               <button key={conversation.id} className={`conversation-item ${selected ? 'conversation-active' : ''}`} onClick={() => selectConversation(conversation.id)}>
-                <Avatar name={conversation.contactName} />
+                <Avatar name={displayName} />
                 <span className="conversation-copy">
-                  <span className="conversation-topline"><strong>{conversation.contactName}</strong><time>{formatListTime(lastMessage?.sentDate)}</time></span>
-                  <span className="conversation-preview">{lastMessage?.text || 'Start a conversation'}</span>
+                  <span className="conversation-topline">
+                    <span className="conversation-title-group">
+                      <strong>{displayName}</strong>
+                      {conversation.pinned && (
+                        <span className="conversation-pin-icon" title="Pinned" aria-label="Pinned">
+                          <Icon name="pin" size={11} />
+                        </span>
+                      )}
+                      {conversation.blocked && (
+                        <span className="conversation-blocked-icon" title="Blocked user" aria-label="Blocked user">
+                          <Icon name="ban" size={11} />
+                        </span>
+                      )}
+                    </span>
+                    <time>{formatListTime(lastMessage?.sentDate)}</time>
+                  </span>
+                  <span className="conversation-bottomline">
+                    <span className={`conversation-preview ${contactTyping ? 'conversation-preview-typing' : ''} ${unreadCount > 0 ? 'conversation-preview-unread' : ''}`}>
+                      {conversation.blocked
+                        ? 'Blocked · Messages paused'
+                        : contactTyping
+                        ? 'Typing...'
+                        : lastMessage?.voiceNote
+                          ? (lastMessage.text ? `🎤 ${lastMessage.text}` : `🎤 Voice note (${formatDuration(lastMessage.voiceNote.durationSec)})`)
+                          : lastMessage?.photo
+                            ? (lastMessage.text ? `📷 ${lastMessage.text}` : '📷 Photo')
+                            : (lastMessage?.text || 'Start a conversation')}
+                    </span>
+                    {unreadCount > 0 && (
+                      <span className="conversation-unread-badge" aria-label={`${unreadCount} unread`}>
+                        {unreadCount}
+                      </span>
+                    )}
+                  </span>
                 </span>
               </button>
             );
-          }) : <div className="empty-search">No conversations found.</div>}
+          }) : (
+            <div className="empty-search">
+              {query.trim()
+                ? 'No conversations match your search.'
+                : conversationFilter === 'unread'
+                  ? 'No unread conversations.'
+                  : conversationFilter === 'pinned'
+                    ? 'No pinned conversations.'
+                    : conversationFilter === 'archived'
+                      ? 'No archived conversations.'
+                      : 'No conversations found.'}
+            </div>
+          )}
         </div>
 
         <div className="sidebar-footer">
@@ -194,38 +1007,499 @@ export function App() {
           <>
             <header className="chat-header">
               <button className="icon-button mobile-back" onClick={() => setMobileChatOpen(false)} aria-label="Back to conversations"><Icon name="back" /></button>
-              <Avatar name={activeConversation.contactName} />
-              <div className="chat-header-copy"><h1>{activeConversation.contactName}</h1><p><span className="status-dot"></span> Conversation</p></div>
-              <div className="chat-header-actions">
+              <button
+                type="button"
+                className="chat-header-identity"
+                onClick={() => openContactsDialog(activeConversation.id)}
+                aria-label={`View contact details for ${activeDisplayName}`}
+                title="View contact details"
+              >
+                <Avatar name={activeDisplayName} />
+                <div className="chat-header-copy">
+                  <h1>{activeDisplayName}</h1>
+                  <p>
+                    <span className={`status-dot ${activeConversation.blocked ? 'status-dot-blocked' : ''}`}></span>
+                    <span>
+                      {activeConversation.blocked
+                        ? 'Blocked user'
+                        : isActiveContactTyping
+                          ? 'Typing...'
+                          : activeConversation.archived
+                            ? 'Archived conversation'
+                            : activeProfile?.hasNickname
+                              ? `${activeProfile.originalName} · Conversation`
+                              : 'Conversation'}
+                    </span>
+                  </p>
+                </div>
+              </button>
+              <div className="chat-header-actions" data-header-menu-scope>
                 <span className="local-badge">LOCAL CHAT</span>
-                <button className="icon-button" aria-label="More conversation options" title="More options"><Icon name="more" /></button>
+                <div className="wallpaper-scope" data-wallpaper-scope>
+                  <button
+                    type="button"
+                    className={`icon-button ${wallpaperMenuOpen ? 'attach-button-active' : ''}`}
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setWallpaperMenuOpen((open) => !open);
+                    }}
+                    aria-label="Customize chat wallpaper"
+                    aria-expanded={wallpaperMenuOpen}
+                    title="Chat wallpaper"
+                  >
+                    <Icon name="palette" size={17} />
+                  </button>
+                  {wallpaperMenuOpen && (
+                    <div className="wallpaper-popover" role="dialog" aria-label="Chat wallpaper">
+                      <div className="wallpaper-popover-header">
+                        <span>Chat wallpaper</span>
+                        {wallpaper !== 'default' && (
+                          <button
+                            type="button"
+                            className="wallpaper-reset-btn"
+                            onClick={() => setWallpaper('default')}
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                      <div className="wallpaper-section">
+                        <span className="wallpaper-section-title">Colors</span>
+                        <div className="wallpaper-grid">
+                          {CHAT_WALLPAPERS.filter((item) => item.kind === 'color').map((preset) => {
+                            const active = wallpaper === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                className={`wallpaper-option ${active ? 'wallpaper-option-active' : ''}`}
+                                onClick={() => setWallpaper(preset.id)}
+                                aria-pressed={active}
+                              >
+                                <span className="wallpaper-swatch" data-wallpaper={preset.id}>
+                                  {active && <Icon name="check" size={13} />}
+                                </span>
+                                <span className="wallpaper-label">{preset.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="wallpaper-section">
+                        <span className="wallpaper-section-title">Patterns</span>
+                        <div className="wallpaper-grid wallpaper-grid-patterns">
+                          {CHAT_WALLPAPERS.filter((item) => item.kind === 'pattern').map((preset) => {
+                            const active = wallpaper === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                className={`wallpaper-option ${active ? 'wallpaper-option-active' : ''}`}
+                                onClick={() => setWallpaper(preset.id)}
+                                aria-pressed={active}
+                              >
+                                <span className="wallpaper-swatch" data-wallpaper={preset.id}>
+                                  {active && <Icon name="check" size={13} />}
+                                </span>
+                                <span className="wallpaper-label">{preset.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className={`icon-button ${headerMenuOpen ? 'attach-button-active' : ''}`}
+                  onClick={() => {
+                    setWallpaperMenuOpen(false);
+                    setHeaderMenuOpen((open) => !open);
+                  }}
+                  aria-label="Conversation options"
+                  aria-expanded={headerMenuOpen}
+                  title="Conversation options"
+                >
+                  <Icon name="more" />
+                </button>
+                {headerMenuOpen && (
+                  <div className="header-menu" role="menu" aria-label="Conversation options">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => openContactsDialog(activeConversation.id)}
+                    >
+                      <Icon name="users" size={14} />
+                      <span>Contact details</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setWallpaperMenuOpen(true);
+                      }}
+                    >
+                      <Icon name="palette" size={14} />
+                      <span>Chat wallpaper</span>
+                    </button>
+                    {!activeConversation.archived && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="header-menu-item"
+                        onClick={() => toggleConversationPin(activeConversation.id)}
+                      >
+                        <Icon name="pin" size={14} />
+                        <span>{activeConversation.pinned ? 'Unpin chat' : 'Pin chat'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => toggleConversationUnread(activeConversation.id)}
+                    >
+                      <Icon name="mail" size={14} />
+                      <span>{(activeConversation.unreadCount ?? 0) > 0 ? 'Mark as read' : 'Mark as unread'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => toggleConversationArchive(activeConversation.id)}
+                    >
+                      <Icon name="archive" size={14} />
+                      <span>{activeConversation.archived ? 'Unarchive chat' : 'Archive chat'}</span>
+                    </button>
+                    <div className="header-menu-divider" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => {
+                        downloadConversationExport(
+                          activeConversation,
+                          'txt',
+                          currentUser.senderId,
+                          currentUser.displayName,
+                        );
+                        setHeaderMenuOpen(false);
+                      }}
+                    >
+                      <Icon name="fileText" size={14} />
+                      <span>Export as text (.txt)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => {
+                        downloadConversationExport(
+                          activeConversation,
+                          'json',
+                          currentUser.senderId,
+                          currentUser.displayName,
+                        );
+                        setHeaderMenuOpen(false);
+                      }}
+                    >
+                      <Icon name="download" size={14} />
+                      <span>Export as JSON (.json)</span>
+                    </button>
+                    <div className="header-menu-divider" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`header-menu-item ${!activeConversation.blocked ? 'header-menu-item-danger' : ''}`}
+                      onClick={() => {
+                        toggleContactBlock(activeConversation.id);
+                        setHeaderMenuOpen(false);
+                      }}
+                    >
+                      <Icon name={activeConversation.blocked ? 'check' : 'ban'} size={14} />
+                      <span>{activeConversation.blocked ? 'Unblock user' : 'Block user'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </header>
 
-            <section className="message-scroll" aria-label={`Messages with ${activeConversation.contactName}`}>
+            {pinnedMessages.length > 0 && featuredPinnedMessage && (
+              <div className="pinned-bar" role="region" aria-label="Pinned messages">
+                <div className="pinned-bar-row">
+                  <button
+                    type="button"
+                    className="pinned-bar-jump"
+                    onClick={() => jumpToMessage(featuredPinnedMessage.messageId)}
+                    title="Jump to pinned message"
+                  >
+                    <span className="pinned-bar-icon">
+                      <Icon name="pin" size={14} />
+                    </span>
+                    <span className="pinned-bar-copy">
+                      <span className="pinned-bar-kicker">
+                        {pinnedMessages.length === 1
+                          ? 'Pinned message'
+                          : `Pinned · ${pinnedMessages.length} messages`}
+                      </span>
+                      <span className="pinned-bar-snippet">
+                        <strong>
+                          {featuredPinnedMessage.sender.senderId === currentUser.senderId
+                            ? 'You'
+                            : activeDisplayName}
+                          :
+                        </strong>{' '}
+                        {featuredPinnedMessage.text
+                          ? featuredPinnedMessage.text
+                          : featuredPinnedMessage.voiceNote
+                            ? `Voice note (${formatDuration(featuredPinnedMessage.voiceNote.durationSec)})`
+                            : featuredPinnedMessage.photo
+                              ? `Photo: ${featuredPinnedMessage.photo.alt}`
+                              : 'Pinned message'}
+                      </span>
+                    </span>
+                  </button>
+                  <div className="pinned-bar-actions">
+                    {pinnedMessages.length > 1 && (
+                      <button
+                        type="button"
+                        className="pinned-bar-toggle"
+                        onClick={() => setPinnedDrawerOpen((open) => !open)}
+                        aria-expanded={pinnedDrawerOpen}
+                      >
+                        {pinnedDrawerOpen ? 'Hide all' : `View all (${pinnedMessages.length})`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-button pinned-unpin-btn"
+                      onClick={() => toggleMessagePin(featuredPinnedMessage.messageId)}
+                      aria-label="Unpin message"
+                      title="Unpin message"
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                </div>
+                {pinnedDrawerOpen && pinnedMessages.length > 1 && (
+                  <div className="pinned-drawer" role="list" aria-label="All pinned messages">
+                    {[...pinnedMessages].reverse().map((pinnedMsg) => {
+                      const fromSelf = pinnedMsg.sender.senderId === currentUser.senderId;
+                      return (
+                        <div key={pinnedMsg.messageId} className="pinned-drawer-item" role="listitem">
+                          <button
+                            type="button"
+                            className="pinned-drawer-jump"
+                            onClick={() => jumpToMessage(pinnedMsg.messageId)}
+                          >
+                            <span className="pinned-drawer-meta">
+                              <strong>{fromSelf ? 'You' : activeDisplayName}</strong>
+                              <span aria-hidden="true">·</span>
+                              <time>{formatListTime(pinnedMsg.sentDate)}</time>
+                            </span>
+                            <span className="pinned-drawer-text">
+                              {pinnedMsg.text
+                                ? pinnedMsg.text
+                                : pinnedMsg.voiceNote
+                                  ? `Voice note (${formatDuration(pinnedMsg.voiceNote.durationSec)})`
+                                  : pinnedMsg.photo
+                                    ? `Photo: ${pinnedMsg.photo.alt}`
+                                    : 'Message'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button pinned-unpin-btn"
+                            onClick={() => toggleMessagePin(pinnedMsg.messageId)}
+                            aria-label="Unpin message"
+                            title="Unpin message"
+                          >
+                            <Icon name="close" size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="chat-wallpaper-surface" data-wallpaper={wallpaper}>
+              <section className="message-scroll" aria-label={`Messages with ${activeDisplayName}`}>
               <div className="conversation-intro">
-                <Avatar name={activeConversation.contactName} large />
-                <h2>{activeConversation.contactName}</h2>
-                <p>This is the beginning of your conversation.</p>
+                <Avatar name={activeDisplayName} large />
+                <h2>{activeDisplayName}</h2>
+                <p>
+                  {activeProfile?.hasNickname
+                    ? `${activeProfile.originalName} · This is the beginning of your conversation.`
+                    : 'This is the beginning of your conversation.'}
+                </p>
               </div>
 
-              {activeConversation.messages.length > 0 ? (
+              {activeConversation.messages.length > 0 || isActiveContactTyping ? (
                 <div className="message-list">
                   {activeConversation.messages.map((message, index) => {
                     const outgoing = message.sender.senderId === currentUser.senderId;
                     const previous = activeConversation.messages[index - 1];
                     const showSender = !previous || previous.sender.senderId !== message.sender.senderId;
+                    const pickerOpen = openPickerId === message.messageId;
+                    const isPinned = Boolean(message.pinned);
+                    const isHighlighted = highlightedMessageId === message.messageId;
+                    const reactionEntries = Object.entries(message.reactions ?? {}).filter(
+                      ([, users]) => users.length > 0,
+                    );
                     return (
-                      <div key={message.messageId} className={`message-row ${outgoing ? 'message-outgoing' : 'message-incoming'}`}>
-                        {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={activeConversation.contactName} />}</div>}
+                      <div
+                        key={message.messageId}
+                        ref={(el) => {
+                          if (el) {
+                            messageRefs.current[message.messageId] = el;
+                          } else {
+                            delete messageRefs.current[message.messageId];
+                          }
+                        }}
+                        className={`message-row ${outgoing ? 'message-outgoing' : 'message-incoming'} ${isHighlighted ? 'message-row-highlighted' : ''}`}
+                      >
+                        {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={activeDisplayName} />}</div>}
                         <div className="message-content">
-                          <div className={`message-bubble ${outgoing ? 'bubble-outgoing' : 'bubble-incoming'}`}>{message.text}</div>
-                          <time className="message-time">{formatTime(message.sentDate)}</time>
+                          <div className="message-bubble-row" data-reaction-scope>
+                            <div className={`message-bubble ${outgoing ? 'bubble-outgoing' : 'bubble-incoming'} ${message.photo ? 'message-bubble-with-photo' : ''} ${message.voiceNote ? 'message-bubble-with-voice' : ''}`}>
+                              {message.photo && (
+                                <button
+                                  type="button"
+                                  className="message-photo-button"
+                                  onClick={() => setLightboxPhoto(message.photo!)}
+                                  aria-label={`View photo: ${message.photo.alt}`}
+                                >
+                                  <PhotoImage photo={message.photo} className="message-photo" />
+                                </button>
+                              )}
+                              {message.voiceNote && (
+                                <VoiceNotePlayer
+                                  voiceNote={message.voiceNote}
+                                  isPlaying={playingVoiceId === message.messageId}
+                                  progress={playingVoiceId === message.messageId ? voiceProgress : 0}
+                                  onToggle={() => toggleVoicePlayback(message.messageId, message.voiceNote!.durationSec)}
+                                  variant={outgoing ? 'outgoing' : 'incoming'}
+                                />
+                              )}
+                              {message.text && (
+                                <span className={message.photo || message.voiceNote ? 'message-photo-caption' : undefined}>
+                                  {message.text}
+                                </span>
+                              )}
+                            </div>
+                            <div className={`message-actions ${pickerOpen || isPinned ? 'message-actions-visible' : ''}`}>
+                              <button
+                                type="button"
+                                className={`react-trigger ${pickerOpen ? 'react-trigger-active' : ''}`}
+                                onClick={() => setOpenPickerId(pickerOpen ? null : message.messageId)}
+                                aria-label="Add reaction"
+                                aria-expanded={pickerOpen}
+                                title="Add reaction"
+                              >
+                                <Icon name="smile" size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className={`react-trigger ${isPinned ? 'react-trigger-active' : ''}`}
+                                onClick={() => toggleMessagePin(message.messageId)}
+                                aria-label={isPinned ? 'Unpin message' : 'Pin message'}
+                                aria-pressed={isPinned}
+                                title={isPinned ? 'Unpin message' : 'Pin message'}
+                              >
+                                <Icon name="pin" size={14} />
+                              </button>
+                            </div>
+                            {pickerOpen && (
+                              <div className="reaction-picker" role="toolbar" aria-label="Emoji reactions">
+                                {REACTION_EMOJIS.map((emoji) => {
+                                  const active = (message.reactions?.[emoji] ?? []).includes(currentUser.senderId);
+                                  return (
+                                    <button
+                                      key={emoji}
+                                      type="button"
+                                      className={`reaction-option ${active ? 'reaction-option-active' : ''}`}
+                                      onClick={() => toggleReaction(message.messageId, emoji)}
+                                      aria-label={`React with ${emoji}`}
+                                      aria-pressed={active}
+                                    >
+                                      {emoji}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                          {reactionEntries.length > 0 && (
+                            <div className="reaction-list">
+                              {reactionEntries.map(([emoji, users]) => {
+                                const reactedByMe = users.includes(currentUser.senderId);
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    className={`reaction-chip ${reactedByMe ? 'reaction-chip-active' : ''}`}
+                                    onClick={() => toggleReaction(message.messageId, emoji)}
+                                    aria-pressed={reactedByMe}
+                                    aria-label={`Toggle ${emoji} reaction (${users.length})`}
+                                  >
+                                    <span aria-hidden="true">{emoji}</span>
+                                    <span className="reaction-count">{users.length}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="message-meta">
+                            {isPinned && (
+                              <span className="message-pinned-label" aria-label="Pinned message">
+                                <Icon name="pin" size={10} />
+                                <span>Pinned</span>
+                              </span>
+                            )}
+                            <time className="message-time">{formatTime(message.sentDate)}</time>
+                            {outgoing && (() => {
+                              const status = message.status ?? 'read';
+                              const statusLabel = status === 'sent' ? 'Sent' : status === 'delivered' ? 'Delivered' : 'Read';
+                              return (
+                                <span
+                                  className={`message-status ${status === 'read' ? 'message-status-read' : ''}`}
+                                  aria-label={`Message ${statusLabel.toLowerCase()}`}
+                                >
+                                  <Icon name={status === 'sent' ? 'check' : 'checkDouble'} size={12} />
+                                  <span>{statusLabel}</span>
+                                </span>
+                              );
+                            })()}
+                          </div>
                         </div>
                       </div>
                     );
                   })}
-                  <div ref={endRef} />
+                  {isActiveContactTyping && (
+                    <div
+                      className="message-row message-incoming typing-row"
+                      role="status"
+                      aria-live="polite"
+                      aria-label={`${activeDisplayName} is typing`}
+                    >
+                      <div className="message-avatar-slot">
+                        <Avatar name={activeDisplayName} />
+                      </div>
+                      <div className="message-content">
+                        <div className="message-bubble bubble-incoming typing-bubble">
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                          <span className="typing-dot" />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="empty-conversation"><div className="empty-icon"><Icon name="message" size={24} /></div><strong>Say hello</strong><span>Your messages will appear here.</span></div>
@@ -233,25 +1507,238 @@ export function App() {
               <div ref={endRef} />
             </section>
 
-            <form className="composer" onSubmit={sendMessage}>
+            {activeConversation.blocked ? (
+              <div className="composer">
+                <div className="blocked-composer-notice" role="status">
+                  <div className="blocked-composer-copy">
+                    <Icon name="ban" size={16} />
+                    <span>You blocked {activeDisplayName}. Unblock to send messages.</span>
+                  </div>
+                  <div className="blocked-composer-actions">
+                    <button
+                      type="button"
+                      className="contact-secondary-button"
+                      onClick={() => openContactsDialog(activeConversation.id)}
+                    >
+                      Contact details
+                    </button>
+                    <button
+                      type="button"
+                      className="contact-primary-button"
+                      onClick={() => toggleContactBlock(activeConversation.id)}
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <form className="composer" onSubmit={sendMessage}>
+              {photoTrayOpen && (
+                <div className="photo-tray" data-photo-tray-scope role="dialog" aria-label="Attach simulated photo">
+                  <div className="photo-tray-header">
+                    <span>Simulated photos</span>
+                    <button
+                      type="button"
+                      className="photo-upload-button"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Icon name="image" size={14} />
+                      <span>Upload file</span>
+                    </button>
+                  </div>
+                  <div className="photo-tray-grid">
+                    {samplePhotos.map((photo) => {
+                      const selected = pendingPhoto?.url === photo.url;
+                      return (
+                        <button
+                          key={photo.id}
+                          type="button"
+                          className={`photo-option ${selected ? 'photo-option-selected' : ''}`}
+                          onClick={() => handleSelectPhoto({ url: photo.url, alt: photo.alt })}
+                          aria-label={`Attach ${photo.label}`}
+                          title={photo.label}
+                        >
+                          <PhotoImage photo={photo} className="photo-option-image" />
+                          <span className="photo-option-label">{photo.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={handleFileChange}
+                tabIndex={-1}
+              />
               <div className="composer-box">
-                <textarea ref={inputRef} rows={1} value={draft} onChange={(event) => {
-                  setDraft(event.target.value);
-                  event.target.style.height = 'auto';
-                  event.target.style.height = `${Math.min(event.target.scrollHeight, 132)}px`;
-                }} onKeyDown={handleComposerKeyDown} placeholder="Write a message..." aria-label="Write a message" />
+                {pendingPhoto && (
+                  <div className="staged-photo-row">
+                    <div className="staged-photo">
+                      <PhotoImage photo={pendingPhoto} className="staged-photo-thumb" />
+                      <button
+                        type="button"
+                        className="staged-photo-remove"
+                        onClick={() => setPendingPhoto(null)}
+                        aria-label="Remove attached photo"
+                        title="Remove photo"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {pendingVoiceNote && !isRecording && (
+                  <div className="staged-voice-row">
+                    <div className="staged-voice-card">
+                      <VoiceNotePlayer
+                        voiceNote={pendingVoiceNote}
+                        isPlaying={playingVoiceId === 'staged-voice'}
+                        progress={playingVoiceId === 'staged-voice' ? voiceProgress : 0}
+                        onToggle={() => toggleVoicePlayback('staged-voice', pendingVoiceNote.durationSec)}
+                        variant="staged"
+                      />
+                      <button
+                        type="button"
+                        className="staged-voice-remove"
+                        onClick={() => {
+                          if (playingVoiceId === 'staged-voice') stopPlayback();
+                          setPendingVoiceNote(null);
+                        }}
+                        aria-label="Remove recorded voice note"
+                        title="Remove voice note"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {isRecording ? (
+                  <div className="recording-bar" role="status" aria-live="polite" aria-label="Recording voice note">
+                    <span className="recording-dot" aria-hidden="true" />
+                    <span className="recording-label">Recording</span>
+                    <span className="recording-timer">{formatDuration(Math.floor(recordingElapsedMs / 1000))}</span>
+                    <div className="recording-waveform" aria-hidden="true">
+                      {recordingBars.map((height, idx) => (
+                        <span
+                          key={idx}
+                          className="recording-bar-item"
+                          style={{ height: `${Math.round(height * 100)}%` }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="recording-action recording-cancel"
+                      onClick={cancelRecording}
+                      aria-label="Cancel voice recording"
+                      title="Discard recording"
+                    >
+                      <Icon name="trash" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="recording-action recording-stop"
+                      onClick={finishRecordingToStage}
+                      aria-label="Stop recording"
+                      title="Stop recording"
+                    >
+                      <Icon name="stop" size={14} />
+                    </button>
+                  </div>
+                ) : (
+                  <textarea ref={inputRef} rows={1} value={draft} onChange={(event) => {
+                    setDraft(event.target.value);
+                    event.target.style.height = 'auto';
+                    event.target.style.height = `${Math.min(event.target.scrollHeight, 132)}px`;
+                  }} onKeyDown={handleComposerKeyDown} placeholder={pendingPhoto || pendingVoiceNote ? 'Add a caption...' : 'Write a message...'} aria-label="Write a message" />
+                )}
                 <div className="composer-bottom">
-                  <span className="composer-hint">Enter to send · Shift + Enter for a new line</span>
-                  <button className="send-button" type="submit" disabled={!draft.trim()} aria-label="Send message"><Icon name="send" size={16} /></button>
+                  <div className="composer-actions-left">
+                    <button
+                      type="button"
+                      data-photo-tray-scope
+                      className={`icon-button attach-button ${photoTrayOpen ? 'attach-button-active' : ''}`}
+                      onClick={() => setPhotoTrayOpen((open) => !open)}
+                      disabled={isRecording}
+                      aria-label="Attach photo"
+                      aria-expanded={photoTrayOpen}
+                      title="Attach photo"
+                    >
+                      <Icon name="paperclip" size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`icon-button attach-button ${isRecording ? 'mic-button-recording' : pendingVoiceNote ? 'attach-button-active' : ''}`}
+                      onClick={isRecording ? finishRecordingToStage : startRecording}
+                      aria-label={isRecording ? 'Stop recording voice note' : 'Record voice note'}
+                      aria-pressed={isRecording}
+                      title={isRecording ? 'Stop recording' : 'Record voice note'}
+                    >
+                      <Icon name={isRecording ? 'stop' : 'mic'} size={16} />
+                    </button>
+                    <span className="composer-hint">
+                      {isRecording ? 'Recording simulated voice note…' : 'Enter to send · Shift + Enter for a new line'}
+                    </span>
+                  </div>
+                  <button
+                    className="send-button"
+                    type="submit"
+                    disabled={!draft.trim() && !pendingPhoto && !pendingVoiceNote && !isRecording}
+                    aria-label="Send message"
+                  >
+                    <Icon name="send" size={16} />
+                  </button>
                 </div>
               </div>
               <p className="privacy-note">Messages are stored locally in this browser.</p>
             </form>
+            )}
+            </div>
           </>
         ) : (
           <div className="welcome-state"><div className="welcome-icon"><Icon name="message" size={30} /></div><h1>Your conversations, in one place.</h1><p>Select a conversation to pick up where you left off, or start a new one.</p><button className="new-message-button" onClick={createConversation}><Icon name="plus" size={17} /> New message</button></div>
         )}
       </main>
+
+      <ContactManagerDialog
+        isOpen={contactsDialogOpen}
+        conversations={conversations}
+        selectedContactId={selectedContactId}
+        onSelectContact={setSelectedContactId}
+        onClose={() => setContactsDialogOpen(false)}
+        onUpdateNickname={updateContactNickname}
+        onToggleBlock={toggleContactBlock}
+        onOpenChat={openChatFromContacts}
+        onCreateContact={createConversation}
+      />
+
+      {lightboxPhoto && (
+        <div
+          className="photo-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxPhoto.alt}
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <div className="photo-lightbox-inner" onClick={(event) => event.stopPropagation()}>
+            <button
+              type="button"
+              className="photo-lightbox-close"
+              onClick={() => setLightboxPhoto(null)}
+              aria-label="Close photo preview"
+            >
+              <Icon name="close" size={18} />
+            </button>
+            <PhotoImage photo={lightboxPhoto} className="photo-lightbox-image" />
+            <p className="photo-lightbox-caption">{lightboxPhoto.alt}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

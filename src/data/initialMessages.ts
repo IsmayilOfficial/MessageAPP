@@ -18,12 +18,14 @@ export const initialMessages: ChatMessage[] = [
     messageId: '1',
     sentDate: dayAgo,
     text: 'Hello from tartu',
+    status: 'read',
   },
   {
     sender: currentUser,
     messageId: '3',
     sentDate: dayAgo,
     text: 'How are you ',
+    status: 'read',
   },
   {
     sender: otherUser,
@@ -36,6 +38,7 @@ export const initialMessages: ChatMessage[] = [
     messageId: '5',
     sentDate: dayAgo,
     text: 'yes',
+    status: 'read',
   },
   {
     sender: otherUser,
@@ -45,11 +48,88 @@ export const initialMessages: ChatMessage[] = [
   },
 ];
 
+const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+const twoDaysAgo = new Date(Date.now() - 172800 * 1000).toISOString();
+
 export const initialConversations: Conversation[] = [
   {
     id: 'john-smith',
     contactName: 'John Smith',
+    contactHandle: '@johnsmith',
+    contactEmail: 'john.smith@example.com',
+    contactPhone: '+372 5550 1420',
+    contactLocation: 'Tartu, Estonia',
+    contactBio: 'Product engineering lead working on mobile messaging.',
+    blocked: false,
     title: 'Chat',
+    pinned: true,
+    unreadCount: 0,
+    archived: false,
     messages: initialMessages,
   },
+  {
+    id: 'alex-rivera',
+    contactName: 'Alex Rivera',
+    contactHandle: '@arivera',
+    contactEmail: 'alex.rivera@example.com',
+    contactPhone: '+1 (415) 555-0194',
+    contactLocation: 'San Francisco, CA',
+    contactBio: 'Design systems & coffee enthusiast.',
+    blocked: false,
+    title: 'Alex Rivera',
+    pinned: false,
+    unreadCount: 2,
+    archived: false,
+    messages: [
+      {
+        sender: currentUser,
+        messageId: 'alex-1',
+        sentDate: hourAgo,
+        text: 'Hey Alex, let me know when you are free for coffee.',
+        status: 'read',
+      },
+      {
+        sender: { senderId: 'contact-alex-rivera', displayName: 'Alex Rivera' },
+        messageId: 'alex-2',
+        sentDate: hourAgo,
+        text: 'Tomorrow morning at 10 works great for me!',
+      },
+      {
+        sender: { senderId: 'contact-alex-rivera', displayName: 'Alex Rivera' },
+        messageId: 'alex-3',
+        sentDate: hourAgo,
+        text: 'Want to meet at the cafe near the river?',
+      },
+    ],
+  },
+  {
+    id: 'elena-kask',
+    contactName: 'Elena Kask',
+    contactHandle: '@elenakask',
+    contactEmail: 'elena.kask@example.com',
+    contactPhone: '+372 5550 8831',
+    contactLocation: 'Tallinn, Estonia',
+    contactBio: 'Research coordinator & operations.',
+    blocked: false,
+    title: 'Elena Kask',
+    pinned: false,
+    unreadCount: 0,
+    archived: true,
+    messages: [
+      {
+        sender: { senderId: 'contact-elena-kask', displayName: 'Elena Kask' },
+        messageId: 'elena-1',
+        sentDate: twoDaysAgo,
+        text: 'Thanks for sending the notes from last week!',
+      },
+      {
+        sender: currentUser,
+        messageId: 'elena-2',
+        sentDate: twoDaysAgo,
+        text: 'Anytime! Reach out if you need anything else.',
+        status: 'read',
+      },
+    ],
+  },
 ];
+
