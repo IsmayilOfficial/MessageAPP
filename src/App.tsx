@@ -211,7 +211,7 @@ export function App() {
 
               {activeConversation.messages.length > 0 ? (
                 <div className="message-list">
-                  {activeConversation.messages.map((message) => {
+                  {activeConversation.messages.map((message, index) => {
                     const outgoing = message.sender.senderId === currentUser.senderId;
                     const previous = activeConversation.messages[index - 1];
                     const showSender = !previous || previous.sender.senderId !== message.sender.senderId;
