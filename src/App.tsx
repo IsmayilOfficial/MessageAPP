@@ -780,6 +780,17 @@ export function App() {
     );
   };
 
+  const updateContactNotes = (id: string, notes: string) => {
+    const cleaned = notes.trim();
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, privateNotes: cleaned || undefined }
+          : conversation,
+      ),
+    );
+  };
+
   const toggleContactBlock = (id: string) => {
     const target = conversations.find((item) => item.id === id);
     const willBlock = !target?.blocked;
@@ -1712,6 +1723,7 @@ export function App() {
         onSelectContact={setSelectedContactId}
         onClose={() => setContactsDialogOpen(false)}
         onUpdateNickname={updateContactNickname}
+        onUpdatePrivateNotes={updateContactNotes}
         onToggleBlock={toggleContactBlock}
         onOpenChat={openChatFromContacts}
         onCreateContact={createConversation}

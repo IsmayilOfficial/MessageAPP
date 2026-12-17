@@ -354,6 +354,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .contact-detail-field-full { grid-column: 1 / -1; }
 .contact-detail-field dt { color: var(--muted); font-size: 11px; font-weight: 600; }
 .contact-detail-field dd { margin: 0; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.contact-notes-form { display: flex; flex-direction: column; gap: 10px; }
+.contact-notes-textarea { width: 100%; min-height: 82px; max-height: 180px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--surface-soft); font-size: 13px; line-height: 1.55; resize: vertical; transition: border-color .15s; }
+.contact-notes-textarea::placeholder { color: var(--muted); }
+.contact-notes-textarea:focus { border-color: var(--accent); outline: none; }
+.contact-notes-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.contact-notes-meta { color: var(--muted); font-size: 11px; }
+.contact-notes-actions { display: flex; align-items: center; gap: 8px; }
 .contact-moderation-section { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .contact-moderation-copy { display: flex; flex-direction: column; gap: 4px; }
 .contact-moderation-copy h4 { margin: 0; }

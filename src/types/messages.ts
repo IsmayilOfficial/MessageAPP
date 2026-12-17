@@ -40,6 +40,7 @@ export interface Conversation {
   contactPhone?: string;
   contactLocation?: string;
   contactBio?: string;
+  privateNotes?: string;
   title: string;
   messages: ChatMessage[];
   unreadCount?: number;

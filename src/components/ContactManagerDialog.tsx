@@ -11,6 +11,7 @@ interface ContactManagerDialogProps {
   onSelectContact: (id: string) => void;
   onClose: () => void;
   onUpdateNickname: (id: string, nickname: string) => void;
+  onUpdatePrivateNotes: (id: string, notes: string) => void;
   onToggleBlock: (id: string) => void;
   onOpenChat: (id: string) => void;
   onCreateContact: () => void;
@@ -74,6 +75,7 @@ export function ContactManagerDialog({
   onSelectContact,
   onClose,
   onUpdateNickname,
+  onUpdatePrivateNotes,
   onToggleBlock,
   onOpenChat,
   onCreateContact,
@@ -82,12 +84,16 @@ export function ContactManagerDialog({
   const [statusFilter, setStatusFilter] = useState<ContactDirectoryFilter>('all');
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [notesSavedNotice, setNotesSavedNotice] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const savedTimerRef = useRef<number | null>(null);
+  const notesTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setSavedNotice(null);
+    setNotesSavedNotice(null);
     const frame = window.requestAnimationFrame(() => {
       searchInputRef.current?.focus();
     });
@@ -98,6 +104,9 @@ export function ContactManagerDialog({
     return () => {
       if (savedTimerRef.current !== null) {
         window.clearTimeout(savedTimerRef.current);
+      }
+      if (notesTimerRef.current !== null) {
+        window.clearTimeout(notesTimerRef.current);
       }
     };
   }, []);
@@ -120,7 +129,8 @@ export function ContactManagerDialog({
         profile.handle.toLowerCase().includes(q) ||
         profile.email.toLowerCase().includes(q) ||
         profile.location.toLowerCase().includes(q) ||
-        profile.bio.toLowerCase().includes(q)
+        profile.bio.toLowerCase().includes(q) ||
+        (conversation.privateNotes ?? '').toLowerCase().includes(q)
       );
     });
   }, [conversations, searchQuery, statusFilter]);
@@ -138,7 +148,9 @@ export function ContactManagerDialog({
   useEffect(() => {
     setNicknameDraft(activeContact?.nickname ?? '');
     setSavedNotice(null);
-  }, [activeContact?.id, activeContact?.nickname]);
+    setNotesDraft(activeContact?.privateNotes ?? '');
+    setNotesSavedNotice(null);
+  }, [activeContact?.id, activeContact?.nickname, activeContact?.privateNotes]);
 
   if (!isOpen) return null;
 
@@ -146,11 +158,20 @@ export function ContactManagerDialog({
   const trimmedDraft = nicknameDraft.trim();
   const currentNickname = (activeContact?.nickname ?? '').trim();
   const nicknameChanged = trimmedDraft !== currentNickname;
+  const trimmedNotes = notesDraft.trim();
+  const currentNotes = (activeContact?.privateNotes ?? '').trim();
+  const notesChanged = trimmedNotes !== currentNotes;
 
   const showSavedFeedback = (text: string) => {
     if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
     setSavedNotice(text);
     savedTimerRef.current = window.setTimeout(() => setSavedNotice(null), 2200);
+  };
+
+  const showNotesFeedback = (text: string) => {
+    if (notesTimerRef.current !== null) window.clearTimeout(notesTimerRef.current);
+    setNotesSavedNotice(text);
+    notesTimerRef.current = window.setTimeout(() => setNotesSavedNotice(null), 2200);
   };
 
   const handleSaveNickname = (event: FormEvent) => {
@@ -165,6 +186,22 @@ export function ContactManagerDialog({
     setNicknameDraft('');
     onUpdateNickname(activeContact.id, '');
     showSavedFeedback('Reset to original name');
+  };
+
+  const handleSaveNotes = (event: FormEvent) => {
+    event.preventDefault();
+    if (!activeContact || !notesChanged) return;
+    onUpdatePrivateNotes(activeContact.id, trimmedNotes);
+    showNotesFeedback(trimmedNotes ? 'Notes saved' : 'Notes cleared');
+  };
+
+  const handleClearNotes = () => {
+    if (!activeContact) return;
+    setNotesDraft('');
+    if (currentNotes) {
+      onUpdatePrivateNotes(activeContact.id, '');
+      showNotesFeedback('Notes cleared');
+    }
   };
 
   return (
@@ -425,6 +462,50 @@ export function ContactManagerDialog({
                       <dd>{activeProfile.bio}</dd>
                     </div>
                   </dl>
+                </div>
+
+                <div className="contact-detail-section">
+                  <div className="contact-section-header">
+                    <label htmlFor="contact-private-notes">Private notes</label>
+                    {notesSavedNotice && (
+                      <span className="contact-saved-note" role="status">{notesSavedNotice}</span>
+                    )}
+                  </div>
+                  <form className="contact-notes-form" onSubmit={handleSaveNotes}>
+                    <textarea
+                      id="contact-private-notes"
+                      rows={3}
+                      maxLength={500}
+                      value={notesDraft}
+                      onChange={(event) => setNotesDraft(event.target.value)}
+                      placeholder={`Write private reminders or notes about ${activeProfile.displayName}...`}
+                      className="contact-notes-textarea"
+                    />
+                    <div className="contact-notes-footer">
+                      <span className="contact-notes-meta tabular-nums">
+                        Only visible to you · {notesDraft.length}/500
+                      </span>
+                      <div className="contact-notes-actions">
+                        {(currentNotes.length > 0 || notesDraft.trim().length > 0) && (
+                          <button
+                            type="button"
+                            className="contact-secondary-button"
+                            onClick={handleClearNotes}
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          className="contact-primary-button"
+                          disabled={!notesChanged}
+                        >
+                          <DialogIcon name="check" size={14} />
+                          <span>Save note</span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
                 </div>
 
                 <div className="contact-detail-section contact-moderation-section">
