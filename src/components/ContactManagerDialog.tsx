@@ -21,7 +21,7 @@ function DialogIcon({
   name,
   size = 16,
 }: {
-  name: 'search' | 'close' | 'ban' | 'check' | 'message' | 'plus' | 'edit';
+  name: 'search' | 'close' | 'ban' | 'check' | 'message' | 'plus' | 'edit' | 'fileText';
   size?: number;
 }) {
   const paths = {
@@ -47,6 +47,13 @@ function DialogIcon({
       <>
         <path d="M12 20h9" />
         <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </>
+    ),
+    fileText: (
+      <>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 2v6h6" />
+        <path d="M16 13H8M16 17H8M10 9H8" />
       </>
     ),
   };
@@ -82,6 +89,7 @@ export function ContactManagerDialog({
 }: ContactManagerDialogProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ContactDirectoryFilter>('all');
+  const [notesOnly, setNotesOnly] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
@@ -116,11 +124,17 @@ export function ContactManagerDialog({
     [conversations],
   );
 
+  const notesCount = useMemo(
+    () => conversations.filter((c) => Boolean((c.privateNotes ?? '').trim())).length,
+    [conversations],
+  );
+
   const filteredContacts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return conversations.filter((conversation) => {
       if (statusFilter === 'blocked' && !conversation.blocked) return false;
       if (statusFilter === 'active' && conversation.blocked) return false;
+      if (notesOnly && !(conversation.privateNotes ?? '').trim()) return false;
       if (!q) return true;
       const profile = getContactProfile(conversation);
       return (
@@ -133,17 +147,17 @@ export function ContactManagerDialog({
         (conversation.privateNotes ?? '').toLowerCase().includes(q)
       );
     });
-  }, [conversations, searchQuery, statusFilter]);
+  }, [conversations, searchQuery, statusFilter, notesOnly]);
 
   const activeContact = useMemo(() => {
     if (selectedContactId) {
       const matchedInFiltered = filteredContacts.find((c) => c.id === selectedContactId);
       if (matchedInFiltered) return matchedInFiltered;
       const matchedInAll = conversations.find((c) => c.id === selectedContactId);
-      if (matchedInAll && !searchQuery.trim() && statusFilter === 'all') return matchedInAll;
+      if (matchedInAll && !searchQuery.trim() && statusFilter === 'all' && !notesOnly) return matchedInAll;
     }
     return filteredContacts[0] ?? null;
-  }, [selectedContactId, filteredContacts, conversations, searchQuery, statusFilter]);
+  }, [selectedContactId, filteredContacts, conversations, searchQuery, statusFilter, notesOnly]);
 
   useEffect(() => {
     setNicknameDraft(activeContact?.nickname ?? '');
@@ -224,6 +238,12 @@ export function ContactManagerDialog({
                   <span>{blockedCount} blocked</span>
                 </>
               )}
+              {notesCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{notesCount} with notes</span>
+                </>
+              )}
             </p>
           </div>
           <div className="contact-dialog-header-actions">
@@ -292,11 +312,35 @@ export function ContactManagerDialog({
               })}
             </div>
 
+            <div className="contact-quick-filters" role="group" aria-label="Quick filters">
+              <button
+                type="button"
+                className={`contact-quick-toggle ${statusFilter === 'blocked' ? 'contact-quick-toggle-active' : ''}`}
+                aria-pressed={statusFilter === 'blocked'}
+                onClick={() => setStatusFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))}
+              >
+                <DialogIcon name="ban" size={13} />
+                <span>Blocked only</span>
+                {blockedCount > 0 && <span className="tabular-nums">({blockedCount})</span>}
+              </button>
+              <button
+                type="button"
+                className={`contact-quick-toggle ${notesOnly ? 'contact-quick-toggle-active' : ''}`}
+                aria-pressed={notesOnly}
+                onClick={() => setNotesOnly((prev) => !prev)}
+              >
+                <DialogIcon name="fileText" size={13} />
+                <span>With notes</span>
+                {notesCount > 0 && <span className="tabular-nums">({notesCount})</span>}
+              </button>
+            </div>
+
             <div className="contact-directory-list" role="listbox" aria-label="Contacts directory">
               {filteredContacts.length > 0 ? (
                 filteredContacts.map((conversation) => {
                   const profile = getContactProfile(conversation);
                   const selected = activeContact?.id === conversation.id;
+                  const hasNotes = Boolean((conversation.privateNotes ?? '').trim());
                   return (
                     <button
                       key={conversation.id}
@@ -324,6 +368,12 @@ export function ContactManagerDialog({
                               <span>{profile.originalName}</span>
                             </>
                           )}
+                          {hasNotes && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="contact-notes-indicator">Note</span>
+                            </>
+                          )}
                           {conversation.blocked && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -342,13 +392,14 @@ export function ContactManagerDialog({
                       ? 'No contacts yet.'
                       : 'No contacts match your search or filter.'}
                   </p>
-                  {(searchQuery || statusFilter !== 'all') && (
+                  {(searchQuery || statusFilter !== 'all' || notesOnly) && (
                     <button
                       type="button"
                       className="contact-secondary-button"
                       onClick={() => {
                         setSearchQuery('');
                         setStatusFilter('all');
+                        setNotesOnly(false);
                       }}
                     >
                       Reset filters

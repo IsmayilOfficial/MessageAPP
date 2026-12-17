@@ -359,6 +359,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .contact-directory-pane { display: flex; flex-direction: column; min-height: 0; padding: 16px; border-right: 1px solid var(--line); background: var(--surface-soft); }
 .contact-search-box { background: var(--surface); }
 .contact-filter-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 10px; padding: 4px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.contact-quick-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.contact-quick-toggle { display: inline-flex; min-height: 32px; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); background: var(--surface); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .14s, color .14s, border-color .14s; }
+.contact-quick-toggle:hover { color: var(--text); background: var(--surface-hover); }
+.contact-quick-toggle-active, .contact-quick-toggle-active:hover { color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--accent-soft); }
 .contact-directory-list { display: flex; flex: 1; flex-direction: column; gap: 4px; overflow: auto; margin-top: 12px; }
 .contact-row { display: flex; width: 100%; align-items: center; gap: 11px; padding: 10px; border: 1px solid transparent; border-radius: 13px; text-align: left; color: var(--text); background: transparent; cursor: pointer; transition: background .15s, border-color .15s; }
 .contact-row:hover { background: var(--surface-hover); }
@@ -370,6 +374,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .contact-row-count { flex: 0 0 auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .contact-row-meta { display: flex; align-items: center; gap: 5px; overflow: hidden; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .contact-row-meta span { overflow: hidden; text-overflow: ellipsis; }
+.contact-notes-indicator { color: var(--accent); font-weight: 600; }
 .contact-blocked-text { color: #ef4444; font-weight: 600; }
 .contact-directory-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px 12px; text-align: center; color: var(--muted); font-size: 12px; }
 .contact-directory-empty p { margin: 0; }
