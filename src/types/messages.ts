@@ -28,6 +28,16 @@ export interface ChatMessage {
   pinnedAt?: string;
 }
 
+export interface ScheduledMessage {
+  id: string;
+  conversationId: string;
+  scheduledFor: string;
+  text: string;
+  photo?: PhotoAttachment;
+  voiceNote?: VoiceNoteAttachment;
+  createdAt: string;
+}
+
 export type ConversationFilter = 'all' | 'unread' | 'pinned' | 'archived';
 
 export interface Conversation {

@@ -103,9 +103,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .chat-header-copy h1 { overflow: hidden; margin: 0; font: 700 14px 'Manrope', sans-serif; text-overflow: ellipsis; white-space: nowrap; }
 .chat-header-copy p { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 10px; }
 .chat-header-actions { position: relative; display: flex; align-items: center; gap: 12px; }
-.header-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 35; display: flex; min-width: 192px; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow); }
+.header-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 35; display: flex; min-width: 214px; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow); }
 .header-menu-item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px; color: var(--text); background: transparent; font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; transition: background .14s; }
 .header-menu-item:hover { background: var(--surface-hover); }
+.header-menu-toggle { justify-content: space-between; gap: 14px; }
+.header-menu-item-label { display: inline-flex; align-items: center; gap: 9px; }
+.menu-switch { position: relative; display: inline-flex; width: 30px; height: 18px; flex: 0 0 auto; align-items: center; padding: 2px; border-radius: 99px; background: color-mix(in srgb, var(--muted) 34%, var(--line)); transition: background .18s; }
+.menu-switch-on { background: var(--accent); }
+.menu-switch-thumb { width: 14px; height: 14px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, .18); transition: transform .18s; }
+.menu-switch-on .menu-switch-thumb { transform: translateX(12px); }
 .header-menu-divider { height: 1px; margin: 3px 6px; background: var(--line); }
 .wallpaper-scope { position: relative; }
 .wallpaper-popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 36; width: min(296px, calc(100vw - 32px)); padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
@@ -239,19 +245,27 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .send-button { display: grid; width: 32px; height: 32px; place-items: center; border: 0; border-radius: 10px; color: white; background: var(--accent); cursor: pointer; transition: opacity .18s, transform .18s; }
 .send-button:hover:not(:disabled) { transform: translateY(-1px); background: var(--accent-strong); }
 .send-button:disabled { opacity: .38; cursor: not-allowed; }
-.message-bubble-with-voice { display: flex; flex-direction: column; gap: 6px; min-width: 224px; }
-.voice-note { display: flex; align-items: center; gap: 10px; min-width: 204px; }
+.message-bubble-with-voice { display: flex; flex-direction: column; gap: 6px; min-width: min(252px, 100%); }
+.voice-note { display: flex; align-items: center; gap: 8px; min-width: min(226px, 100%); }
 .voice-play-button { display: grid; width: 30px; height: 30px; flex: 0 0 30px; place-items: center; border: 0; border-radius: 50%; cursor: pointer; transition: transform .14s, opacity .14s; }
 .voice-play-button:hover { transform: scale(1.06); }
 .voice-note-outgoing .voice-play-button { color: var(--accent-strong); background: rgba(255, 255, 255, .94); }
 .voice-note-incoming .voice-play-button, .voice-note-staged .voice-play-button { color: white; background: var(--accent); }
-.voice-waveform { display: flex; flex: 1; height: 24px; align-items: center; gap: 2px; min-width: 112px; }
+.voice-waveform { display: flex; flex: 1; height: 24px; align-items: center; gap: 2px; min-width: 84px; }
 .voice-bar { flex: 1; min-width: 2px; border-radius: 99px; transition: background-color .12s; }
 .voice-note-outgoing .voice-bar { background: rgba(255, 255, 255, .36); }
 .voice-note-outgoing .voice-bar-active { background: #ffffff; }
 .voice-note-incoming .voice-bar, .voice-note-staged .voice-bar { background: color-mix(in srgb, var(--muted) 35%, transparent); }
 .voice-note-incoming .voice-bar-active, .voice-note-staged .voice-bar-active { background: var(--accent); }
 .voice-duration { flex: 0 0 auto; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: .9; }
+.voice-speed-button { display: inline-flex; min-width: 34px; height: 22px; flex: 0 0 auto; align-items: center; justify-content: center; padding: 0 6px; border: 0; border-radius: 7px; font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color .14s, color .14s, transform .14s; }
+.voice-speed-button:hover { transform: translateY(-0.5px); }
+.voice-note-outgoing .voice-speed-button { color: rgba(255, 255, 255, .95); background: rgba(255, 255, 255, .18); }
+.voice-note-outgoing .voice-speed-button:hover { background: rgba(255, 255, 255, .28); }
+.voice-note-outgoing .voice-speed-button-active { color: var(--accent-strong); background: rgba(255, 255, 255, .94); }
+.voice-note-incoming .voice-speed-button, .voice-note-staged .voice-speed-button { color: var(--text); background: color-mix(in srgb, var(--muted) 16%, transparent); }
+.voice-note-incoming .voice-speed-button:hover, .voice-note-staged .voice-speed-button:hover { background: color-mix(in srgb, var(--muted) 26%, transparent); }
+.voice-note-incoming .voice-speed-button-active, .voice-note-staged .voice-speed-button-active { color: var(--accent-strong); background: var(--accent-soft); }
 .staged-voice-row { display: flex; padding-bottom: 10px; }
 .staged-voice-card { display: inline-flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); }
 .staged-voice-remove { display: grid; width: 22px; height: 22px; place-items: center; border: 0; border-radius: 50%; color: var(--muted); background: var(--surface-soft); cursor: pointer; }
@@ -294,6 +308,33 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .photo-lightbox-caption { margin: 0; color: var(--muted); font-size: 12px; text-align: center; }
 .photo-lightbox-close { position: absolute; top: 18px; right: 18px; display: grid; width: 34px; height: 34px; place-items: center; border: 0; border-radius: 10px; color: white; background: rgba(20, 22, 34, .72); cursor: pointer; }
 .photo-lightbox-close:hover { background: rgba(20, 22, 34, .92); }
+.schedule-popover { position: absolute; left: clamp(18px, 5vw, 68px); right: clamp(18px, 5vw, 68px); bottom: calc(100% - 4px); z-index: 31; max-width: 360px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
+.schedule-popover-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.schedule-popover-header span { font: 700 13px 'Manrope', sans-serif; color: var(--text); }
+.schedule-preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+.schedule-preset-button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); background: var(--surface-soft); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .14s, border-color .14s; }
+.schedule-preset-button:hover { background: var(--surface-hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.schedule-custom-row { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.schedule-custom-label { color: var(--muted); font-size: 11px; font-weight: 600; }
+.schedule-custom-controls { display: flex; align-items: center; gap: 8px; }
+.schedule-datetime-input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); background: var(--surface-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.schedule-apply-button { min-height: 36px; padding: 0 12px; }
+.schedule-error { margin: 2px 0 0; color: #ef4444; font-size: 11px; font-weight: 600; }
+.scheduled-queue { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.scheduled-queue-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.chat-wallpaper-surface:not([data-wallpaper='default']) .scheduled-queue-item { background: var(--surface); }
+.scheduled-queue-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.scheduled-queue-time { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.scheduled-queue-preview { overflow: hidden; color: var(--text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.scheduled-queue-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.scheduled-action-btn { min-height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: var(--surface-soft); font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .14s, border-color .14s; }
+.scheduled-action-btn:hover { background: var(--surface-hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.scheduled-cancel-btn { width: 26px; height: 26px; border-radius: 7px; }
+.staged-schedule-row { display: flex; padding-bottom: 8px; }
+.staged-schedule-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: 9px; color: var(--accent-strong); background: var(--accent-soft); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.staged-schedule-edit { padding: 0 4px; border: 0; color: var(--text); background: transparent; font-size: 11px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.staged-schedule-clear { display: grid; width: 18px; height: 18px; place-items: center; border: 0; border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer; }
+.staged-schedule-clear:hover { color: var(--text); background: color-mix(in srgb, var(--muted) 18%, transparent); }
 .privacy-note { margin: 8px 0 0; color: var(--muted); font-size: 9px; text-align: center; }
 .welcome-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; padding: 28px; text-align: center; }
 .welcome-icon { width: 66px; height: 66px; border-radius: 22px; }
@@ -392,7 +433,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   .message-scroll { padding: 16px 15px; }
   .conversation-intro { padding: 7px 0 23px; }
   .composer { padding: 10px 13px 13px; }
-  .photo-tray { left: 13px; right: 13px; }
+  .photo-tray, .schedule-popover { left: 13px; right: 13px; max-width: none; }
   .photo-tray-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .composer-hint { font-size: 8px; }
   .blocked-composer-notice { flex-direction: column; align-items: stretch; }

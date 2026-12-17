@@ -3,14 +3,19 @@ import { ContactManagerDialog } from './components/ContactManagerDialog';
 import { currentUser, initialConversations } from './data/initialMessages';
 import { samplePhotos } from './data/samplePhotos';
 import { CHAT_WALLPAPERS, ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
-import { ChatMessage, Conversation, ConversationFilter, PhotoAttachment, VoiceNoteAttachment } from './types/messages';
+import { ChatMessage, Conversation, ConversationFilter, MessageStatus, PhotoAttachment, ScheduledMessage, VoiceNoteAttachment } from './types/messages';
 import { getContactDisplayName, getContactProfile, getInitials } from './utils/contacts';
 import { downloadConversationExport } from './utils/exportConversation';
 
 const STORAGE_KEY = 'mymessages.conversations.v1';
+const SCHEDULED_STORAGE_KEY = 'mymessages.scheduled.v1';
 const THEME_KEY = 'mymessages.theme.v1';
 const WALLPAPER_KEY = 'mymessages.wallpaper.v1';
+const READ_RECEIPTS_KEY = 'mymessages.readReceipts.v1';
+const PLAYBACK_SPEED_KEY = 'mymessages.playbackSpeed.v1';
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉'] as const;
+const PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
+type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 
 function readConversations(): Conversation[] {
   try {
@@ -22,6 +27,18 @@ function readConversations(): Conversation[] {
     // Invalid or unavailable browser storage falls back to the bundled demo data.
   }
   return initialConversations;
+}
+
+function readScheduledMessages(): ScheduledMessage[] {
+  try {
+    const raw = localStorage.getItem(SCHEDULED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as ScheduledMessage[];
+  } catch {
+    // Invalid storage falls back to an empty schedule queue.
+  }
+  return [];
 }
 
 function readTheme(): 'light' | 'dark' {
@@ -39,6 +56,24 @@ function readWallpaper(): ChatWallpaperId {
   } catch {
     return 'default';
   }
+}
+
+function readReadReceipts(): boolean {
+  try {
+    return localStorage.getItem(READ_RECEIPTS_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function readPlaybackSpeed(): PlaybackSpeed {
+  try {
+    const raw = Number(localStorage.getItem(PLAYBACK_SPEED_KEY));
+    if (raw === 1.5 || raw === 2) return raw;
+  } catch {
+    // Fallback to normal speed.
+  }
+  return 1;
 }
 
 const initials = getInitials;
@@ -66,7 +101,37 @@ function formatDuration(totalSeconds: number) {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette'; size?: number }) {
+function toLocalDateTimeInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function parseLocalDateTimeInput(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const [, year, month, day, hours, minutes] = match;
+  const parsed = new Date(Number(year), Number(month) - 1, Number(day), Number(hours), Number(minutes), 0, 0);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatScheduledTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  const timeText = formatTime(iso);
+  if (date.toDateString() === now.toDateString()) {
+    return `Today at ${timeText}`;
+  }
+  if (date.toDateString() === tomorrow.toDateString()) {
+    return `Tomorrow at ${timeText}`;
+  }
+  const dayText = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date);
+  return `${dayText} at ${timeText}`;
+}
+
+function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock'; size?: number }) {
   const paths: Record<string, ReactNode> = {
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
@@ -97,6 +162,7 @@ function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 
     download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></>,
     fileText: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><path d="M16 13H8M16 17H8M10 9H8" /></>,
     palette: <><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z" /></>,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -110,12 +176,16 @@ function VoiceNotePlayer({
   isPlaying,
   progress,
   onToggle,
+  playbackSpeed = 1,
+  onCycleSpeed,
   variant = 'incoming',
 }: {
   voiceNote: VoiceNoteAttachment;
   isPlaying: boolean;
   progress: number;
   onToggle: () => void;
+  playbackSpeed?: PlaybackSpeed;
+  onCycleSpeed?: () => void;
   variant?: 'incoming' | 'outgoing' | 'staged';
 }) {
   const displayTime = isPlaying
@@ -146,6 +216,17 @@ function VoiceNotePlayer({
         })}
       </div>
       <span className="voice-duration">{displayTime}</span>
+      {onCycleSpeed && (
+        <button
+          type="button"
+          className={`voice-speed-button ${playbackSpeed !== 1 ? 'voice-speed-button-active' : ''}`}
+          onClick={onCycleSpeed}
+          aria-label={`Playback speed ${playbackSpeed}x, switch speed`}
+          title={`Playback speed: ${playbackSpeed}x`}
+        >
+          {playbackSpeed}x
+        </button>
+      )}
     </div>
   );
 }
@@ -260,6 +341,7 @@ const FILTER_OPTIONS: { id: ConversationFilter; label: string }[] = [
 
 export function App() {
   const [conversations, setConversations] = useState<Conversation[]>(readConversations);
+  const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>(readScheduledMessages);
   const [activeId, setActiveId] = useState<string | null>(
     () => conversations.find((item) => !item.archived)?.id ?? conversations[0]?.id ?? null,
   );
@@ -268,6 +350,7 @@ export function App() {
   const [draft, setDraft] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
   const [wallpaper, setWallpaper] = useState<ChatWallpaperId>(readWallpaper);
+  const [readReceiptsEnabled, setReadReceiptsEnabled] = useState<boolean>(readReadReceipts);
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
@@ -279,12 +362,21 @@ export function App() {
   const [photoTrayOpen, setPhotoTrayOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<PhotoAttachment | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<PhotoAttachment | null>(null);
+  const [schedulePopoverOpen, setSchedulePopoverOpen] = useState(false);
+  const [scheduledFor, setScheduledFor] = useState<string | null>(null);
+  const [scheduleInputValue, setScheduleInputValue] = useState<string>(() => {
+    const defaultDate = new Date(Date.now() + 15 * 60 * 1000);
+    defaultDate.setSeconds(0, 0);
+    return toLocalDateTimeInputValue(defaultDate);
+  });
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingElapsedMs, setRecordingElapsedMs] = useState(0);
   const [recordingBars, setRecordingBars] = useState<number[]>(DEFAULT_WAVEFORM);
   const [pendingVoiceNote, setPendingVoiceNote] = useState<VoiceNoteAttachment | null>(null);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const [voiceProgress, setVoiceProgress] = useState(0);
+  const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(readPlaybackSpeed);
   const [pinnedDrawerOpen, setPinnedDrawerOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -297,8 +389,13 @@ export function App() {
   const recordingIntervalRef = useRef<number | null>(null);
   const recordingStartRef = useRef<number>(0);
   const playbackIntervalRef = useRef<number | null>(null);
+  const voicePlaybackRef = useRef<{ durationSec: number; progress: number; lastTickAt: number } | null>(null);
   const activeIdRef = useRef<string | null>(activeId);
   activeIdRef.current = activeId;
+  const readReceiptsRef = useRef(readReceiptsEnabled);
+  readReceiptsRef.current = readReceiptsEnabled;
+  const playbackSpeedRef = useRef<PlaybackSpeed>(playbackSpeed);
+  playbackSpeedRef.current = playbackSpeed;
 
   useEffect(() => {
     return () => {
@@ -317,6 +414,10 @@ export function App() {
   }, [conversations]);
 
   useEffect(() => {
+    try { localStorage.setItem(SCHEDULED_STORAGE_KEY, JSON.stringify(scheduledMessages)); } catch { /* Storage is optional. */ }
+  }, [scheduledMessages]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* Storage is optional. */ }
   }, [theme]);
@@ -326,7 +427,15 @@ export function App() {
   }, [wallpaper]);
 
   useEffect(() => {
-    if (!openPickerId && !photoTrayOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
+    try { localStorage.setItem(READ_RECEIPTS_KEY, String(readReceiptsEnabled)); } catch { /* Storage is optional. */ }
+  }, [readReceiptsEnabled]);
+
+  useEffect(() => {
+    try { localStorage.setItem(PLAYBACK_SPEED_KEY, String(playbackSpeed)); } catch { /* Storage is optional. */ }
+  }, [playbackSpeed]);
+
+  useEffect(() => {
+    if (!openPickerId && !photoTrayOpen && !schedulePopoverOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (openPickerId && !target?.closest('[data-reaction-scope]')) {
@@ -334,6 +443,9 @@ export function App() {
       }
       if (photoTrayOpen && !target?.closest('[data-photo-tray-scope]')) {
         setPhotoTrayOpen(false);
+      }
+      if (schedulePopoverOpen && !target?.closest('[data-schedule-scope]')) {
+        setSchedulePopoverOpen(false);
       }
       if (headerMenuOpen && !target?.closest('[data-header-menu-scope]')) {
         setHeaderMenuOpen(false);
@@ -349,6 +461,7 @@ export function App() {
       if (event.key === 'Escape') {
         setOpenPickerId(null);
         setPhotoTrayOpen(false);
+        setSchedulePopoverOpen(false);
         setHeaderMenuOpen(false);
         setWallpaperMenuOpen(false);
         setSidebarMenuOpen(false);
@@ -363,11 +476,17 @@ export function App() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openPickerId, photoTrayOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
+  }, [openPickerId, photoTrayOpen, schedulePopoverOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
 
   const activeConversation = conversations.find((item) => item.id === activeId) ?? null;
   const activeDisplayName = activeConversation ? getContactDisplayName(activeConversation) : '';
   const activeProfile = activeConversation ? getContactProfile(activeConversation) : null;
+  const activeScheduledMessages = useMemo(() => {
+    if (!activeId) return [];
+    return scheduledMessages
+      .filter((item) => item.conversationId === activeId)
+      .sort((a, b) => new Date(a.scheduledFor).getTime() - new Date(b.scheduledFor).getTime());
+  }, [scheduledMessages, activeId]);
   const pinnedMessages = useMemo(
     () => (activeConversation?.messages ?? []).filter((message) => Boolean(message.pinned)),
     [activeConversation],
@@ -402,11 +521,19 @@ export function App() {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [activeId, activeConversation?.messages.length, isActiveContactTyping]);
 
+  const cyclePlaybackSpeed = () => {
+    setPlaybackSpeed((current) => {
+      const index = PLAYBACK_SPEEDS.indexOf(current);
+      return PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.length];
+    });
+  };
+
   const stopPlayback = () => {
     if (playbackIntervalRef.current !== null) {
       window.clearInterval(playbackIntervalRef.current);
       playbackIntervalRef.current = null;
     }
+    voicePlaybackRef.current = null;
     setPlayingVoiceId(null);
     setVoiceProgress(0);
   };
@@ -419,13 +546,22 @@ export function App() {
     stopPlayback();
     setPlayingVoiceId(voiceId);
     setVoiceProgress(0);
+    voicePlaybackRef.current = {
+      durationSec,
+      progress: 0,
+      lastTickAt: Date.now(),
+    };
     const durationMs = Math.max(1000, durationSec * 1000);
-    const startedAt = Date.now();
     playbackIntervalRef.current = window.setInterval(() => {
-      const elapsed = Date.now() - startedAt;
-      const ratio = Math.min(1, elapsed / durationMs);
-      setVoiceProgress(ratio);
-      if (ratio >= 1) {
+      const current = voicePlaybackRef.current;
+      if (!current) return;
+      const now = Date.now();
+      const deltaMs = Math.max(0, now - current.lastTickAt);
+      current.lastTickAt = now;
+      const nextProgress = Math.min(1, current.progress + (deltaMs * playbackSpeedRef.current) / durationMs);
+      current.progress = nextProgress;
+      setVoiceProgress(nextProgress);
+      if (nextProgress >= 1) {
         stopPlayback();
       }
     }, 50);
@@ -489,6 +625,8 @@ export function App() {
     setMobileChatOpen(true);
     setOpenPickerId(null);
     setPhotoTrayOpen(false);
+    setSchedulePopoverOpen(false);
+    setScheduleError(null);
     setHeaderMenuOpen(false);
     setWallpaperMenuOpen(false);
     setPinnedDrawerOpen(false);
@@ -623,19 +761,12 @@ export function App() {
     }, 1800);
   };
 
-  const sendMessage = (event?: FormEvent) => {
-    event?.preventDefault();
-    const text = draft.trim();
-    const photo = pendingPhoto;
-    let voiceNote = pendingVoiceNote;
-    if (isRecording) {
-      stopRecordingTimer();
-      voiceNote = buildRecordedVoiceNote();
-      setIsRecording(false);
-      setRecordingElapsedMs(0);
-    }
-    if ((!text && !photo && !voiceNote) || !activeId || activeConversation?.blocked) return;
-    const conversationId = activeId;
+  const deliverMessage = (
+    conversationId: string,
+    payload: { text: string; photo?: PhotoAttachment; voiceNote?: VoiceNoteAttachment },
+  ) => {
+    const targetConversation = conversations.find((item) => item.id === conversationId);
+    if (!targetConversation || targetConversation.blocked) return;
     const messageId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -643,9 +774,9 @@ export function App() {
       sender: currentUser,
       messageId,
       sentDate: new Date().toISOString(),
-      text,
-      photo: photo ?? undefined,
-      voiceNote: voiceNote ?? undefined,
+      text: payload.text,
+      photo: payload.photo,
+      voiceNote: payload.voiceNote,
       status: 'sent',
     };
     setConversations((items) => items.map((conversation) =>
@@ -653,12 +784,6 @@ export function App() {
         ? { ...conversation, messages: [...conversation.messages, message] }
         : conversation,
     ));
-    setDraft('');
-    setPendingPhoto(null);
-    setPendingVoiceNote(null);
-    setPhotoTrayOpen(false);
-    stopPlayback();
-    if (inputRef.current) inputRef.current.style.height = 'auto';
 
     const updateStatus = (nextStatus: 'delivered' | 'read') => {
       setConversations((items) =>
@@ -677,14 +802,18 @@ export function App() {
 
     timersRef.current.push(
       window.setTimeout(() => updateStatus('delivered'), 600),
-      window.setTimeout(() => updateStatus('read'), 1600),
+      window.setTimeout(() => {
+        if (readReceiptsRef.current) {
+          updateStatus('read');
+        }
+      }, 1600),
     );
 
     const existingReplyTimers = replyTimersRef.current[conversationId] ?? [];
     existingReplyTimers.forEach((timerId) => window.clearTimeout(timerId));
 
-    const replyText = createContactReply(text, Boolean(photo), Boolean(voiceNote));
-    const contactName = activeDisplayName || 'Contact';
+    const replyText = createContactReply(payload.text, Boolean(payload.photo), Boolean(payload.voiceNote));
+    const contactName = getContactDisplayName(targetConversation) || 'Contact';
     const typingStartDelay = 1900;
     const typingDuration = Math.min(2400, 1200 + replyText.length * 18);
 
@@ -724,6 +853,155 @@ export function App() {
     replyTimersRef.current[conversationId] = [startTypingTimer, finishReplyTimer];
   };
 
+  const flushDueScheduledMessagesRef = useRef<() => void>(() => {});
+  flushDueScheduledMessagesRef.current = () => {
+    const nowMs = Date.now();
+    const due = scheduledMessages.filter((item) => {
+      const targetTime = new Date(item.scheduledFor).getTime();
+      if (Number.isNaN(targetTime) || targetTime > nowMs) return false;
+      const conv = conversations.find((c) => c.id === item.conversationId);
+      return Boolean(conv && !conv.blocked);
+    });
+    if (due.length === 0) return;
+    const dueIds = new Set(due.map((item) => item.id));
+    setScheduledMessages((prev) => prev.filter((item) => !dueIds.has(item.id)));
+    due.forEach((item) => {
+      deliverMessage(item.conversationId, {
+        text: item.text,
+        photo: item.photo,
+        voiceNote: item.voiceNote,
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (scheduledMessages.length === 0) return;
+    flushDueScheduledMessagesRef.current();
+    const intervalId = window.setInterval(() => flushDueScheduledMessagesRef.current(), 1000);
+    return () => window.clearInterval(intervalId);
+  }, [scheduledMessages.length]);
+
+  const openSchedulePopover = () => {
+    setPhotoTrayOpen(false);
+    setScheduleError(null);
+    const seedDate = scheduledFor
+      ? new Date(scheduledFor)
+      : new Date(Date.now() + 15 * 60 * 1000);
+    if (!scheduledFor) seedDate.setSeconds(0, 0);
+    setScheduleInputValue(toLocalDateTimeInputValue(seedDate));
+    setSchedulePopoverOpen((open) => !open);
+  };
+
+  const applySchedulePreset = (offsetMinutes: number | 'tomorrow-9am') => {
+    const target = new Date();
+    if (offsetMinutes === 'tomorrow-9am') {
+      target.setDate(target.getDate() + 1);
+      target.setHours(9, 0, 0, 0);
+    } else {
+      target.setTime(target.getTime() + offsetMinutes * 60 * 1000);
+      target.setSeconds(0, 0);
+    }
+    setScheduledFor(target.toISOString());
+    setScheduleInputValue(toLocalDateTimeInputValue(target));
+    setScheduleError(null);
+    setSchedulePopoverOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const applyCustomSchedule = () => {
+    const parsed = parseLocalDateTimeInput(scheduleInputValue);
+    if (!parsed) {
+      setScheduleError('Choose a valid date and time.');
+      return;
+    }
+    if (parsed.getTime() <= Date.now()) {
+      setScheduleError('Pick a time in the future.');
+      return;
+    }
+    setScheduledFor(parsed.toISOString());
+    setScheduleError(null);
+    setSchedulePopoverOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const clearScheduledDraft = () => {
+    setScheduledFor(null);
+    setScheduleError(null);
+    setSchedulePopoverOpen(false);
+  };
+
+  const cancelScheduledMessage = (id: string) => {
+    setScheduledMessages((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const sendScheduledMessageNow = (item: ScheduledMessage) => {
+    setScheduledMessages((prev) => prev.filter((entry) => entry.id !== item.id));
+    deliverMessage(item.conversationId, {
+      text: item.text,
+      photo: item.photo,
+      voiceNote: item.voiceNote,
+    });
+  };
+
+  const sendMessage = (event?: FormEvent) => {
+    event?.preventDefault();
+    const text = draft.trim();
+    const photo = pendingPhoto;
+    let voiceNote = pendingVoiceNote;
+    if (isRecording) {
+      stopRecordingTimer();
+      voiceNote = buildRecordedVoiceNote();
+      setIsRecording(false);
+      setRecordingElapsedMs(0);
+    }
+    if ((!text && !photo && !voiceNote) || !activeId || activeConversation?.blocked) return;
+    const conversationId = activeId;
+
+    if (scheduledFor) {
+      const targetTime = new Date(scheduledFor).getTime();
+      if (Number.isNaN(targetTime) || targetTime <= Date.now()) {
+        setScheduleError('Scheduled time must be in the future.');
+        setSchedulePopoverOpen(true);
+        return;
+      }
+      const scheduledItem: ScheduledMessage = {
+        id: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        conversationId,
+        scheduledFor,
+        text,
+        photo: photo ?? undefined,
+        voiceNote: voiceNote ?? undefined,
+        createdAt: new Date().toISOString(),
+      };
+      setScheduledMessages((prev) => [...prev, scheduledItem]);
+      setDraft('');
+      setPendingPhoto(null);
+      setPendingVoiceNote(null);
+      setPhotoTrayOpen(false);
+      setSchedulePopoverOpen(false);
+      setScheduledFor(null);
+      setScheduleError(null);
+      stopPlayback();
+      if (inputRef.current) inputRef.current.style.height = 'auto';
+      return;
+    }
+
+    setDraft('');
+    setPendingPhoto(null);
+    setPendingVoiceNote(null);
+    setPhotoTrayOpen(false);
+    setSchedulePopoverOpen(false);
+    stopPlayback();
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+    deliverMessage(conversationId, {
+      text,
+      photo: photo ?? undefined,
+      voiceNote: voiceNote ?? undefined,
+    });
+  };
+
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -743,6 +1021,9 @@ export function App() {
     stopPlayback();
     setPendingPhoto(null);
     setPendingVoiceNote(null);
+    setScheduledFor(null);
+    setScheduleError(null);
+    setSchedulePopoverOpen(false);
     setDraft('');
     setOpenPickerId(null);
     setPhotoTrayOpen(false);
@@ -821,6 +1102,7 @@ export function App() {
   const resetDemoData = () => {
     clearAsyncActivity();
     setConversations(initialConversations);
+    setScheduledMessages([]);
     setActiveId(initialConversations[0]?.id ?? null);
     setConversationFilter('all');
     setQuery('');
@@ -830,6 +1112,7 @@ export function App() {
   const clearAllHistory = () => {
     clearAsyncActivity();
     setConversations([]);
+    setScheduledMessages([]);
     setActiveId(null);
     setConversationFilter('all');
     setQuery('');
@@ -1186,6 +1469,21 @@ export function App() {
                       <Icon name="archive" size={14} />
                       <span>{activeConversation.archived ? 'Unarchive chat' : 'Archive chat'}</span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={readReceiptsEnabled}
+                      className="header-menu-item header-menu-toggle"
+                      onClick={() => setReadReceiptsEnabled((enabled) => !enabled)}
+                    >
+                      <span className="header-menu-item-label">
+                        <Icon name="checkDouble" size={14} />
+                        <span>Read receipts</span>
+                      </span>
+                      <span className={`menu-switch ${readReceiptsEnabled ? 'menu-switch-on' : ''}`} aria-hidden="true">
+                        <span className="menu-switch-thumb" />
+                      </span>
+                    </button>
                     <div className="header-menu-divider" role="separator" />
                     <button
                       type="button"
@@ -1395,6 +1693,8 @@ export function App() {
                                   isPlaying={playingVoiceId === message.messageId}
                                   progress={playingVoiceId === message.messageId ? voiceProgress : 0}
                                   onToggle={() => toggleVoicePlayback(message.messageId, message.voiceNote!.durationSec)}
+                                  playbackSpeed={playbackSpeed}
+                                  onCycleSpeed={cyclePlaybackSpeed}
                                   variant={outgoing ? 'outgoing' : 'incoming'}
                                 />
                               )}
@@ -1475,7 +1775,8 @@ export function App() {
                             )}
                             <time className="message-time">{formatTime(message.sentDate)}</time>
                             {outgoing && (() => {
-                              const status = message.status ?? 'read';
+                              const rawStatus: MessageStatus = message.status ?? 'read';
+                              const status: MessageStatus = !readReceiptsEnabled && rawStatus === 'read' ? 'delivered' : rawStatus;
                               const statusLabel = status === 'sent' ? 'Sent' : status === 'delivered' ? 'Delivered' : 'Read';
                               return (
                                 <span
@@ -1578,6 +1879,118 @@ export function App() {
                   </div>
                 </div>
               )}
+              {schedulePopoverOpen && (
+                <div className="schedule-popover" data-schedule-scope role="dialog" aria-label="Schedule message">
+                  <div className="schedule-popover-header">
+                    <span>Schedule message</span>
+                    {scheduledFor && (
+                      <button
+                        type="button"
+                        className="wallpaper-reset-btn"
+                        onClick={clearScheduledDraft}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="schedule-preset-grid">
+                    <button
+                      type="button"
+                      className="schedule-preset-button"
+                      onClick={() => applySchedulePreset(1)}
+                    >
+                      In 1 min
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-preset-button"
+                      onClick={() => applySchedulePreset(15)}
+                    >
+                      In 15 min
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-preset-button"
+                      onClick={() => applySchedulePreset(60)}
+                    >
+                      In 1 hour
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-preset-button"
+                      onClick={() => applySchedulePreset('tomorrow-9am')}
+                    >
+                      Tomorrow, 9 AM
+                    </button>
+                  </div>
+                  <div className="schedule-custom-row">
+                    <label className="schedule-custom-label" htmlFor="schedule-datetime-input">
+                      Custom date &amp; time
+                    </label>
+                    <div className="schedule-custom-controls">
+                      <input
+                        id="schedule-datetime-input"
+                        type="datetime-local"
+                        className="schedule-datetime-input"
+                        min={toLocalDateTimeInputValue(new Date())}
+                        value={scheduleInputValue}
+                        onChange={(event) => {
+                          setScheduleInputValue(event.target.value);
+                          setScheduleError(null);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="contact-primary-button schedule-apply-button"
+                        onClick={applyCustomSchedule}
+                      >
+                        Set time
+                      </button>
+                    </div>
+                    {scheduleError && (
+                      <p className="schedule-error" role="alert">{scheduleError}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+              {activeScheduledMessages.length > 0 && (
+                <div className="scheduled-queue" role="region" aria-label="Scheduled messages">
+                  {activeScheduledMessages.map((item) => {
+                    const summary = item.text
+                      || (item.photo && item.voiceNote ? 'Photo & voice note' : item.photo ? `Photo: ${item.photo.alt}` : 'Voice note');
+                    return (
+                      <div key={item.id} className="scheduled-queue-item">
+                        <div className="scheduled-queue-copy">
+                          <span className="scheduled-queue-time">
+                            <Icon name="clock" size={12} />
+                            <span>Scheduled for {formatScheduledTime(item.scheduledFor)}</span>
+                          </span>
+                          <span className="scheduled-queue-preview">{summary}</span>
+                        </div>
+                        <div className="scheduled-queue-actions">
+                          <button
+                            type="button"
+                            className="scheduled-action-btn"
+                            onClick={() => sendScheduledMessageNow(item)}
+                            title="Send this scheduled message now"
+                          >
+                            Send now
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button scheduled-cancel-btn"
+                            onClick={() => cancelScheduledMessage(item.id)}
+                            aria-label="Cancel scheduled message"
+                            title="Cancel scheduled message"
+                          >
+                            <Icon name="close" size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1587,6 +2000,31 @@ export function App() {
                 tabIndex={-1}
               />
               <div className="composer-box">
+                {scheduledFor && (
+                  <div className="staged-schedule-row">
+                    <div className="staged-schedule-chip">
+                      <Icon name="clock" size={13} />
+                      <span>Sending {formatScheduledTime(scheduledFor)}</span>
+                      <button
+                        type="button"
+                        data-schedule-scope
+                        className="staged-schedule-edit"
+                        onClick={openSchedulePopover}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="staged-schedule-clear"
+                        onClick={clearScheduledDraft}
+                        aria-label="Clear scheduled time"
+                        title="Send immediately instead"
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {pendingPhoto && (
                   <div className="staged-photo-row">
                     <div className="staged-photo">
@@ -1611,6 +2049,8 @@ export function App() {
                         isPlaying={playingVoiceId === 'staged-voice'}
                         progress={playingVoiceId === 'staged-voice' ? voiceProgress : 0}
                         onToggle={() => toggleVoicePlayback('staged-voice', pendingVoiceNote.durationSec)}
+                        playbackSpeed={playbackSpeed}
+                        onCycleSpeed={cyclePlaybackSpeed}
                         variant="staged"
                       />
                       <button
@@ -1674,7 +2114,10 @@ export function App() {
                       type="button"
                       data-photo-tray-scope
                       className={`icon-button attach-button ${photoTrayOpen ? 'attach-button-active' : ''}`}
-                      onClick={() => setPhotoTrayOpen((open) => !open)}
+                      onClick={() => {
+                        setSchedulePopoverOpen(false);
+                        setPhotoTrayOpen((open) => !open);
+                      }}
                       disabled={isRecording}
                       aria-label="Attach photo"
                       aria-expanded={photoTrayOpen}
@@ -1692,17 +2135,34 @@ export function App() {
                     >
                       <Icon name={isRecording ? 'stop' : 'mic'} size={16} />
                     </button>
+                    <button
+                      type="button"
+                      data-schedule-scope
+                      className={`icon-button attach-button ${schedulePopoverOpen || scheduledFor ? 'attach-button-active' : ''}`}
+                      onClick={openSchedulePopover}
+                      disabled={isRecording}
+                      aria-label="Schedule message"
+                      aria-expanded={schedulePopoverOpen}
+                      title="Schedule message"
+                    >
+                      <Icon name="clock" size={16} />
+                    </button>
                     <span className="composer-hint">
-                      {isRecording ? 'Recording simulated voice note…' : 'Enter to send · Shift + Enter for a new line'}
+                      {isRecording
+                        ? 'Recording simulated voice note…'
+                        : scheduledFor
+                          ? 'Enter to schedule · Shift + Enter for a new line'
+                          : 'Enter to send · Shift + Enter for a new line'}
                     </span>
                   </div>
                   <button
-                    className="send-button"
+                    className={`send-button ${scheduledFor ? 'send-button-scheduled' : ''}`}
                     type="submit"
                     disabled={!draft.trim() && !pendingPhoto && !pendingVoiceNote && !isRecording}
-                    aria-label="Send message"
+                    aria-label={scheduledFor ? 'Schedule message' : 'Send message'}
+                    title={scheduledFor ? `Schedule for ${formatScheduledTime(scheduledFor)}` : 'Send message'}
                   >
-                    <Icon name="send" size={16} />
+                    <Icon name={scheduledFor ? 'clock' : 'send'} size={16} />
                   </button>
                 </div>
               </div>
