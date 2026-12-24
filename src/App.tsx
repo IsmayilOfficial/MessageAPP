@@ -1,15 +1,20 @@
-import { ChangeEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ContactManagerDialog } from './components/ContactManagerDialog';
+import { EmojiPickerPopover } from './components/EmojiPickerPopover';
 import { ForwardMessageDialog } from './components/ForwardMessageDialog';
 import { NewContactDialog, NewContactInput } from './components/NewContactDialog';
+import { QuickSwitcherModal } from './components/QuickSwitcherModal';
+import { SettingsDialog } from './components/SettingsDialog';
+import { SharedMediaDrawer } from './components/SharedMediaDrawer';
 import { currentUser, initialConversations } from './data/initialMessages';
 import { samplePhotos } from './data/samplePhotos';
 import { CHAT_WALLPAPERS, ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
-import { ChatMessage, Conversation, ConversationFilter, MessageStatus, PhotoAttachment, ReplyReference, ScheduledMessage, VoiceNoteAttachment } from './types/messages';
+import { ChatMessage, Conversation, ConversationFilter, MessageStatus, PhotoAttachment, ReplyReference, ScheduledMessage, UserProfile, VoiceNoteAttachment } from './types/messages';
 import { getContactDisplayName, getContactProfile, getInitials } from './utils/contacts';
-import { downloadConversationExport } from './utils/exportConversation';
-import { formatDateDivider, getCalendarDayKey, getReplySummary, splitTextBySearch } from './utils/messageFormatting';
+import { downloadConversationExport, downloadFullBackup, FullBackupPayload } from './utils/exportConversation';
+import { formatDateDivider, getCalendarDayKey, getReplySummary } from './utils/messageFormatting';
+import { renderRichMessageText } from './utils/richText';
 
 const STORAGE_KEY = 'mymessages.conversations.v1';
 const SCHEDULED_STORAGE_KEY = 'mymessages.scheduled.v1';
@@ -17,9 +22,16 @@ const THEME_KEY = 'mymessages.theme.v1';
 const WALLPAPER_KEY = 'mymessages.wallpaper.v1';
 const READ_RECEIPTS_KEY = 'mymessages.readReceipts.v1';
 const PLAYBACK_SPEED_KEY = 'mymessages.playbackSpeed.v1';
+const PROFILE_STORAGE_KEY = 'mymessages.profile.v1';
+const DRAFTS_STORAGE_KEY = 'mymessages.drafts.v1';
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉'] as const;
 const PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
 type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
+const DEFAULT_PROFILE: UserProfile = {
+  displayName: currentUser.displayName,
+  handle: '@alexmorgan',
+  statusText: 'Personal workspace',
+};
 
 function readConversations(): Conversation[] {
   try {
@@ -80,6 +92,44 @@ function readPlaybackSpeed(): PlaybackSpeed {
   return 1;
 }
 
+function readProfile(): UserProfile {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return DEFAULT_PROFILE;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    if (parsed && typeof parsed.displayName === 'string' && parsed.displayName.trim()) {
+      return {
+        displayName: parsed.displayName.trim(),
+        handle: typeof parsed.handle === 'string' && parsed.handle.trim() ? parsed.handle.trim() : DEFAULT_PROFILE.handle,
+        statusText: typeof parsed.statusText === 'string' && parsed.statusText.trim() ? parsed.statusText.trim() : DEFAULT_PROFILE.statusText,
+      };
+    }
+  } catch {
+    // Fallback to default demo profile.
+  }
+  return DEFAULT_PROFILE;
+}
+
+function readDrafts(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const cleaned: Record<string, string> = {};
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value === 'string' && value.trim()) {
+          cleaned[key] = value;
+        }
+      }
+      return cleaned;
+    }
+  } catch {
+    // Fallback to empty drafts map.
+  }
+  return {};
+}
+
 const initials = getInitials;
 
 function formatTime(value: string) {
@@ -135,7 +185,7 @@ function formatScheduledTime(iso: string): string {
   return `${dayText} at ${timeText}`;
 }
 
-function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'chevronUp' | 'chevronDown' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock' | 'reply' | 'forward' | 'edit' | 'bell' | 'bellOff'; size?: number }) {
+function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'chevronUp' | 'chevronDown' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock' | 'reply' | 'forward' | 'edit' | 'bell' | 'bellOff' | 'copy' | 'settings' | 'layoutPanel'; size?: number }) {
   const paths: Record<string, ReactNode> = {
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
@@ -174,6 +224,9 @@ function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 
     edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></>,
     bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
     bellOff: <><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5" /><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /><path d="m2 2 20 20" /></>,
+    copy: <><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></>,
+    layoutPanel: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -358,11 +411,23 @@ export function App() {
   );
   const [query, setQuery] = useState('');
   const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>(readDrafts);
+  const [draft, setDraft] = useState(() => {
+    const initialDrafts = readDrafts();
+    const initialActiveId = conversations.find((item) => !item.archived)?.id ?? conversations[0]?.id ?? null;
+    return initialActiveId ? (initialDrafts[initialActiveId] ?? '') : '';
+  });
+  const [userProfile, setUserProfile] = useState<UserProfile>(readProfile);
   const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
   const [wallpaper, setWallpaper] = useState<ChatWallpaperId>(readWallpaper);
-  const [readReceiptsEnabled] = useState<boolean>(readReadReceipts);
+  const [readReceiptsEnabled, setReadReceiptsEnabled] = useState<boolean>(readReadReceipts);
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [sharedDrawerOpen, setSharedDrawerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const dragCounterRef = useRef(0);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
@@ -471,6 +536,35 @@ export function App() {
     try { localStorage.setItem(PLAYBACK_SPEED_KEY, String(playbackSpeed)); } catch { /* Storage is optional. */ }
   }, [playbackSpeed]);
 
+  useEffect(() => {
+    try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(userProfile)); } catch { /* Storage is optional. */ }
+  }, [userProfile]);
+
+  useEffect(() => {
+    try { localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts)); } catch { /* Storage is optional. */ }
+  }, [drafts]);
+
+  useEffect(() => {
+    const handleGlobalShortcuts = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setHeaderMenuOpen(false);
+        setSidebarMenuOpen(false);
+        setWallpaperMenuOpen(false);
+        setEmojiPickerOpen(false);
+        setQuickSwitcherOpen((open) => !open);
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        if (activeIdRef.current && !contactsDialogOpen && !settingsOpen && !quickSwitcherOpen) {
+          event.preventDefault();
+          setChatSearchOpen(true);
+          window.requestAnimationFrame(() => chatSearchInputRef.current?.focus());
+        }
+      }
+    };
+    document.addEventListener('keydown', handleGlobalShortcuts);
+    return () => document.removeEventListener('keydown', handleGlobalShortcuts);
+  }, [contactsDialogOpen, settingsOpen, quickSwitcherOpen]);
+
   const showToast = (message: string, actionLabel?: string, onAction?: () => void) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), message, actionLabel, onAction });
@@ -480,7 +574,7 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!openPickerId && !openMessageMenuId && !photoTrayOpen && !schedulePopoverOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
+    if (!openPickerId && !openMessageMenuId && !photoTrayOpen && !emojiPickerOpen && !schedulePopoverOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (openPickerId && !target?.closest('[data-reaction-scope]')) {
@@ -491,6 +585,9 @@ export function App() {
       }
       if (photoTrayOpen && !target?.closest('[data-photo-tray-scope]')) {
         setPhotoTrayOpen(false);
+      }
+      if (emojiPickerOpen && !target?.closest('[data-emoji-scope]')) {
+        setEmojiPickerOpen(false);
       }
       if (schedulePopoverOpen && !target?.closest('[data-schedule-scope]')) {
         setSchedulePopoverOpen(false);
@@ -510,6 +607,7 @@ export function App() {
         setOpenPickerId(null);
         setOpenMessageMenuId(null);
         setPhotoTrayOpen(false);
+        setEmojiPickerOpen(false);
         setSchedulePopoverOpen(false);
         setHeaderMenuOpen(false);
         setWallpaperMenuOpen(false);
@@ -525,7 +623,7 @@ export function App() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openPickerId, openMessageMenuId, photoTrayOpen, schedulePopoverOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
+  }, [openPickerId, openMessageMenuId, photoTrayOpen, emojiPickerOpen, schedulePopoverOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
 
   useEffect(() => {
     if (chatSearchOpen) {
@@ -553,6 +651,17 @@ export function App() {
   const activeReadReceiptsEnabled = activeConversation
     ? (activeConversation.readReceipts ?? readReceiptsEnabled)
     : readReceiptsEnabled;
+  const activeHasCustomWallpaper = Boolean(
+    activeConversation?.wallpaper && isValidWallpaperId(activeConversation.wallpaper),
+  );
+  const activeWallpaper: ChatWallpaperId =
+    activeConversation?.wallpaper && isValidWallpaperId(activeConversation.wallpaper)
+      ? activeConversation.wallpaper
+      : wallpaper;
+  const totalMessageCount = useMemo(
+    () => conversations.reduce((sum, conv) => sum + conv.messages.length, 0),
+    [conversations],
+  );
   const activeReplyTarget = replyTarget && replyTarget.conversationId === activeId ? replyTarget.ref : null;
   const activeUnreadMarkerId = unreadMarker && unreadMarker.conversationId === activeId
     ? unreadMarker.firstUnreadMessageId
@@ -718,6 +827,7 @@ export function App() {
       setUnreadMarker(null);
     }
     setActiveId(id);
+    setDraft(drafts[id] ?? '');
     setMobileChatOpen(true);
     setOpenPickerId(null);
     setOpenMessageMenuId(null);
@@ -727,6 +837,7 @@ export function App() {
     setChatSearchQuery('');
     setActiveSearchMatchIdx(0);
     setPhotoTrayOpen(false);
+    setEmojiPickerOpen(false);
     setSchedulePopoverOpen(false);
     setScheduleError(null);
     setHeaderMenuOpen(false);
@@ -735,6 +846,9 @@ export function App() {
     setHighlightedMessageId(null);
     cancelRecording();
     stopPlayback();
+    if (inputRef.current) {
+      inputRef.current.style.height = 'auto';
+    }
     setConversations((items) =>
       items.map((conversation) =>
         conversation.id === id && (conversation.unreadCount ?? 0) > 0
@@ -742,6 +856,154 @@ export function App() {
           : conversation,
       ),
     );
+  };
+
+  const updateDraftText = (nextText: string) => {
+    setDraft(nextText);
+    if (!activeId) return;
+    setDrafts((prev) => {
+      if (!nextText.trim()) {
+        if (!(activeId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[activeId];
+        return copy;
+      }
+      return { ...prev, [activeId]: nextText };
+    });
+  };
+
+  const insertEmojiAtCursor = (emoji: string) => {
+    const el = inputRef.current;
+    if (!el) {
+      updateDraftText(`${draft}${emoji}`);
+      return;
+    }
+    const start = el.selectionStart ?? draft.length;
+    const end = el.selectionEnd ?? draft.length;
+    const nextValue = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+    updateDraftText(nextValue);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const caret = start + emoji.length;
+      el.setSelectionRange(caret, caret);
+    });
+  };
+
+  const setConversationWallpaper = (id: string, nextWallpaper: ChatWallpaperId | null) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, wallpaper: nextWallpaper ?? undefined }
+          : conversation,
+      ),
+    );
+  };
+
+  const copyMessageText = async (text: string) => {
+    setOpenMessageMenuId(null);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+      }
+      showToast('Message copied');
+    } catch {
+      showToast('Could not copy message');
+    }
+  };
+
+  const handleChatDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (!activeConversation || activeConversation.blocked) return;
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    dragCounterRef.current += 1;
+    setIsDraggingFile(true);
+  };
+
+  const handleChatDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!activeConversation || activeConversation.blocked) return;
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleChatDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!isDraggingFile) return;
+    event.preventDefault();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDraggingFile(false);
+    }
+  };
+
+  const handleChatDrop = async (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    dragCounterRef.current = 0;
+    setIsDraggingFile(false);
+    if (!activeConversation || activeConversation.blocked) return;
+    const files = Array.from(event.dataTransfer.files);
+    const imageFile = files.find((file) => file.type.startsWith('image/'));
+    if (!imageFile) {
+      showToast('Drop an image file to attach a photo');
+      return;
+    }
+    try {
+      const url = await readImageAsDataUrl(imageFile);
+      const label = imageFile.name.replace(/\.[^.]+$/, '') || 'Shared photo';
+      setPendingPhoto({ url, alt: label });
+      showToast('Photo ready to send');
+    } catch {
+      showToast('Could not load dropped image');
+    }
+  };
+
+  const handleExportBackup = () => {
+    downloadFullBackup({
+      profile: userProfile,
+      settings: { theme, wallpaper, readReceiptsEnabled },
+      conversations,
+      scheduledMessages,
+      drafts,
+    });
+    showToast('Backup downloaded');
+  };
+
+  const handleRestoreBackup = (payload: FullBackupPayload, mode: 'replace' | 'merge') => {
+    if (mode === 'replace') {
+      clearAsyncActivity();
+      setConversations(payload.conversations);
+      setScheduledMessages(payload.scheduledMessages);
+      setDrafts(payload.drafts);
+      setUserProfile(payload.profile);
+      setTheme(payload.settings.theme);
+      setWallpaper(payload.settings.wallpaper);
+      setReadReceiptsEnabled(payload.settings.readReceiptsEnabled);
+      const firstId = payload.conversations.find((c) => !c.archived)?.id ?? payload.conversations[0]?.id ?? null;
+      setActiveId(firstId);
+      setDraft(firstId ? (payload.drafts[firstId] ?? '') : '');
+      setSettingsOpen(false);
+      showToast('Backup restored');
+    } else {
+      setConversations((prev) => {
+        const existingIds = new Set(prev.map((c) => c.id));
+        const missing = payload.conversations.filter((c) => !existingIds.has(c.id));
+        return [...prev, ...missing];
+      });
+      setScheduledMessages((prev) => {
+        const existingIds = new Set(prev.map((s) => s.id));
+        const missing = payload.scheduledMessages.filter((s) => !existingIds.has(s.id));
+        return [...prev, ...missing];
+      });
+      setDrafts((prev) => ({ ...payload.drafts, ...prev }));
+      setSettingsOpen(false);
+      showToast('Missing conversations merged');
+    }
   };
 
   const toggleConversationPin = (id: string) => {
@@ -1323,10 +1585,11 @@ export function App() {
         createdAt: new Date().toISOString(),
       };
       setScheduledMessages((prev) => [...prev, scheduledItem]);
-      setDraft('');
+      updateDraftText('');
       setPendingPhoto(null);
       setPendingVoiceNote(null);
       setPhotoTrayOpen(false);
+      setEmojiPickerOpen(false);
       setSchedulePopoverOpen(false);
       setScheduledFor(null);
       setScheduleError(null);
@@ -1336,12 +1599,13 @@ export function App() {
     }
 
     const replyTo = activeReplyTarget ?? undefined;
-    setDraft('');
+    updateDraftText('');
     setPendingPhoto(null);
     setPendingVoiceNote(null);
     setReplyTarget(null);
     setUnreadMarker((prev) => (prev?.conversationId === conversationId ? null : prev));
     setPhotoTrayOpen(false);
+    setEmojiPickerOpen(false);
     setSchedulePopoverOpen(false);
     stopPlayback();
     if (inputRef.current) inputRef.current.style.height = 'auto';
@@ -1357,6 +1621,14 @@ export function App() {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       sendMessage();
+    } else if (event.key === 'ArrowUp' && !draft && !editingMessage && !isRecording && activeConversation) {
+      const lastOutgoing = [...activeConversation.messages]
+        .reverse()
+        .find((m) => m.sender.senderId === currentUser.senderId && Boolean(m.text));
+      if (lastOutgoing) {
+        event.preventDefault();
+        startEditMessage(lastOutgoing);
+      }
     }
   };
 
@@ -1386,10 +1658,12 @@ export function App() {
     setOpenPickerId(null);
     setOpenMessageMenuId(null);
     setPhotoTrayOpen(false);
+    setEmojiPickerOpen(false);
     setHeaderMenuOpen(false);
     setWallpaperMenuOpen(false);
     setSidebarMenuOpen(false);
     setContactsDialogOpen(false);
+    setSharedDrawerOpen(false);
     setPinnedDrawerOpen(false);
     setHighlightedMessageId(null);
     if (highlightTimerRef.current !== null) {
@@ -1462,6 +1736,7 @@ export function App() {
     clearAsyncActivity();
     setConversations(initialConversations);
     setScheduledMessages([]);
+    setDrafts({});
     setActiveId(initialConversations[0]?.id ?? null);
     setConversationFilter('all');
     setQuery('');
@@ -1474,6 +1749,7 @@ export function App() {
     clearAsyncActivity();
     setConversations([]);
     setScheduledMessages([]);
+    setDrafts({});
     setActiveId(null);
     setConversationFilter('all');
     setQuery('');
@@ -1555,6 +1831,19 @@ export function App() {
                   className="header-menu-item"
                   onClick={() => {
                     setSidebarMenuOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <Icon name="settings" size={14} />
+                  <span>Profile &amp; settings</span>
+                </button>
+                <div className="header-menu-divider" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header-menu-item"
+                  onClick={() => {
+                    setSidebarMenuOpen(false);
                     setConfirmAction({ kind: 'reset-demo' });
                   }}
                 >
@@ -1589,7 +1878,22 @@ export function App() {
         <label className="search-box">
           <Icon name="search" size={17} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search messages..." aria-label="Search messages" />
-          {query && <button type="button" className="clear-search" onClick={() => setQuery('')} aria-label="Clear search">×</button>}
+          {query ? (
+            <button type="button" className="clear-search" onClick={() => setQuery('')} aria-label="Clear search">×</button>
+          ) : (
+            <button
+              type="button"
+              className="search-kbd-trigger"
+              onClick={(event) => {
+                event.preventDefault();
+                setQuickSwitcherOpen(true);
+              }}
+              aria-label="Open quick switcher"
+              title="Quick switcher (Cmd/Ctrl + K)"
+            >
+              ⌘K
+            </button>
+          )}
         </label>
 
         <div className="conversation-filter-bar" role="tablist" aria-label="Filter conversations">
@@ -1647,12 +1951,19 @@ export function App() {
                       {conversation.blocked
                         ? 'Blocked · Messages paused'
                         : contactTyping
-                        ? 'Typing...'
-                        : lastMessage?.voiceNote
-                          ? (lastMessage.text ? `🎤 ${lastMessage.text}` : `🎤 Voice note (${formatDuration(lastMessage.voiceNote.durationSec)})`)
-                          : lastMessage?.photo
-                            ? (lastMessage.text ? `📷 ${lastMessage.text}` : '📷 Photo')
-                            : (lastMessage?.text || 'Start a conversation')}
+                          ? 'Typing...'
+                          : drafts[conversation.id]?.trim() && !selected
+                            ? (
+                              <>
+                                <span className="conversation-draft-prefix">Draft: </span>
+                                {drafts[conversation.id].trim()}
+                              </>
+                            )
+                            : lastMessage?.voiceNote
+                              ? (lastMessage.text ? `🎤 ${lastMessage.text}` : `🎤 Voice note (${formatDuration(lastMessage.voiceNote.durationSec)})`)
+                              : lastMessage?.photo
+                                ? (lastMessage.text ? `📷 ${lastMessage.text}` : '📷 Photo')
+                                : (lastMessage?.text || 'Start a conversation')}
                     </span>
                     {unreadCount > 0 && (
                       <span
@@ -1681,14 +1992,26 @@ export function App() {
           )}
         </div>
 
-        <div className="sidebar-footer">
-          <Avatar name={currentUser.displayName} />
-          <div className="profile-copy"><strong>{currentUser.displayName}</strong><span>Personal workspace</span></div>
-          <span className="profile-status" title="Local demo"></span>
-        </div>
+        <button
+          type="button"
+          className="sidebar-footer sidebar-footer-btn"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Open profile and settings"
+          title="Profile & settings"
+        >
+          <Avatar name={userProfile.displayName} />
+          <div className="profile-copy"><strong>{userProfile.displayName}</strong><span>{userProfile.statusText}</span></div>
+          <span className="profile-settings-icon" aria-hidden="true"><Icon name="settings" size={16} /></span>
+        </button>
       </aside>
 
-      <main className={`chat-panel ${mobileChatOpen ? 'chat-mobile-active' : ''}`}>
+      <main
+        className={`chat-panel ${mobileChatOpen ? 'chat-mobile-active' : ''}`}
+        onDragEnter={handleChatDragEnter}
+        onDragOver={handleChatDragOver}
+        onDragLeave={handleChatDragLeave}
+        onDrop={handleChatDrop}
+      >
         {activeConversation ? (
           <>
             <header className="chat-header">
@@ -1743,6 +2066,20 @@ export function App() {
                 >
                   <Icon name="search" size={17} />
                 </button>
+                <button
+                  type="button"
+                  className={`icon-button ${sharedDrawerOpen ? 'attach-button-active' : ''}`}
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setWallpaperMenuOpen(false);
+                    setSharedDrawerOpen((open) => !open);
+                  }}
+                  aria-label="Toggle shared media panel"
+                  aria-expanded={sharedDrawerOpen}
+                  title="Shared photos, voice, links & pinned"
+                >
+                  <Icon name="layoutPanel" size={17} />
+                </button>
                 <div className="wallpaper-scope" data-wallpaper-scope>
                   <button
                     type="button"
@@ -1760,14 +2097,20 @@ export function App() {
                   {wallpaperMenuOpen && (
                     <div className="wallpaper-popover" role="dialog" aria-label="Chat wallpaper">
                       <div className="wallpaper-popover-header">
-                        <span>Chat wallpaper</span>
-                        {wallpaper !== 'default' && (
+                        <span>{activeHasCustomWallpaper ? 'This chat wallpaper' : 'Chat wallpaper'}</span>
+                        {(activeHasCustomWallpaper || wallpaper !== 'default') && (
                           <button
                             type="button"
                             className="wallpaper-reset-btn"
-                            onClick={() => setWallpaper('default')}
+                            onClick={() => {
+                              if (activeHasCustomWallpaper && activeConversation) {
+                                setConversationWallpaper(activeConversation.id, null);
+                              } else {
+                                setWallpaper('default');
+                              }
+                            }}
                           >
-                            Reset
+                            {activeHasCustomWallpaper ? 'Use default' : 'Reset'}
                           </button>
                         )}
                       </div>
@@ -1775,13 +2118,13 @@ export function App() {
                         <span className="wallpaper-section-title">Colors</span>
                         <div className="wallpaper-grid">
                           {CHAT_WALLPAPERS.filter((item) => item.kind === 'color').map((preset) => {
-                            const active = wallpaper === preset.id;
+                            const active = activeWallpaper === preset.id;
                             return (
                               <button
                                 key={preset.id}
                                 type="button"
                                 className={`wallpaper-option ${active ? 'wallpaper-option-active' : ''}`}
-                                onClick={() => setWallpaper(preset.id)}
+                                onClick={() => activeConversation && setConversationWallpaper(activeConversation.id, preset.id)}
                                 aria-pressed={active}
                               >
                                 <span className="wallpaper-swatch" data-wallpaper={preset.id}>
@@ -1797,13 +2140,13 @@ export function App() {
                         <span className="wallpaper-section-title">Patterns</span>
                         <div className="wallpaper-grid wallpaper-grid-patterns">
                           {CHAT_WALLPAPERS.filter((item) => item.kind === 'pattern').map((preset) => {
-                            const active = wallpaper === preset.id;
+                            const active = activeWallpaper === preset.id;
                             return (
                               <button
                                 key={preset.id}
                                 type="button"
                                 className={`wallpaper-option ${active ? 'wallpaper-option-active' : ''}`}
-                                onClick={() => setWallpaper(preset.id)}
+                                onClick={() => activeConversation && setConversationWallpaper(activeConversation.id, preset.id)}
                                 aria-pressed={active}
                               >
                                 <span className="wallpaper-swatch" data-wallpaper={preset.id}>
@@ -1815,6 +2158,21 @@ export function App() {
                           })}
                         </div>
                       </div>
+                      {activeHasCustomWallpaper && (
+                        <div className="wallpaper-footer-action">
+                          <button
+                            type="button"
+                            className="wallpaper-apply-all-btn"
+                            onClick={() => {
+                              setWallpaper(activeWallpaper);
+                              if (activeConversation) setConversationWallpaper(activeConversation.id, null);
+                              showToast('Applied wallpaper to all chats');
+                            }}
+                          >
+                            Apply to all chats
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1841,6 +2199,18 @@ export function App() {
                     >
                       <Icon name="users" size={14} />
                       <span>Contact details</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setSharedDrawerOpen((open) => !open);
+                      }}
+                    >
+                      <Icon name="layoutPanel" size={14} />
+                      <span>{sharedDrawerOpen ? 'Hide shared media' : 'Shared media & links'}</span>
                     </button>
                     <button
                       type="button"
@@ -1929,7 +2299,7 @@ export function App() {
                           activeConversation,
                           'txt',
                           currentUser.senderId,
-                          currentUser.displayName,
+                          userProfile.displayName,
                         );
                         setHeaderMenuOpen(false);
                       }}
@@ -1946,7 +2316,7 @@ export function App() {
                           activeConversation,
                           'json',
                           currentUser.senderId,
-                          currentUser.displayName,
+                          userProfile.displayName,
                         );
                         setHeaderMenuOpen(false);
                       }}
@@ -2157,7 +2527,8 @@ export function App() {
               </div>
             )}
 
-            <div className="chat-wallpaper-surface" data-wallpaper={wallpaper}>
+            <div className="chat-body-layout">
+            <div className="chat-wallpaper-surface" data-wallpaper={activeWallpaper}>
               <section className="message-scroll" aria-label={`Messages with ${activeDisplayName}`}>
               <div className="conversation-intro">
                 <Avatar name={activeDisplayName} large />
@@ -2188,9 +2559,6 @@ export function App() {
                     const reactionEntries = Object.entries(message.reactions ?? {}).filter(
                       ([, users]) => users.length > 0,
                     );
-                    const highlightedTextSegments = chatSearchOpen && chatSearchQuery.trim()
-                      ? splitTextBySearch(message.text, chatSearchQuery)
-                      : null;
                     return (
                       <div key={message.messageId} className="message-group-item">
                         {showDateDivider && (
@@ -2297,20 +2665,11 @@ export function App() {
                                 ) : (
                                   message.text && (
                                     <span className={message.photo || message.voiceNote ? 'message-photo-caption' : undefined}>
-                                      {highlightedTextSegments
-                                        ? highlightedTextSegments.map((segment, segIdx) =>
-                                            segment.match ? (
-                                              <mark
-                                                key={segIdx}
-                                                className={`search-highlight ${isActiveSearchMatch ? 'search-highlight-active' : ''}`}
-                                              >
-                                                {segment.text}
-                                              </mark>
-                                            ) : (
-                                              <span key={segIdx}>{segment.text}</span>
-                                            ),
-                                          )
-                                        : message.text}
+                                      {renderRichMessageText(
+                                        message.text,
+                                        chatSearchOpen ? chatSearchQuery : '',
+                                        isActiveSearchMatch,
+                                      )}
                                     </span>
                                   )
                                 )}
@@ -2387,6 +2746,17 @@ export function App() {
                                     <Icon name="forward" size={14} />
                                     <span>Forward</span>
                                   </button>
+                                  {message.text && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      className="header-menu-item"
+                                      onClick={() => copyMessageText(message.text)}
+                                    >
+                                      <Icon name="copy" size={14} />
+                                      <span>Copy text</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     role="menuitem"
@@ -2531,6 +2901,15 @@ export function App() {
               </div>
             ) : (
               <form className="composer" onSubmit={sendMessage}>
+              {emojiPickerOpen && (
+                <div data-emoji-scope>
+                  <EmojiPickerPopover
+                    onSelect={insertEmojiAtCursor}
+                    onClose={() => setEmojiPickerOpen(false)}
+                  />
+                </div>
+              )}
+
               {photoTrayOpen && (
                 <div className="photo-tray" data-photo-tray-scope role="dialog" aria-label="Attach simulated photo">
                   <div className="photo-tray-header">
@@ -2808,18 +3187,35 @@ export function App() {
                   </div>
                 ) : (
                   <textarea ref={inputRef} rows={1} value={draft} onChange={(event) => {
-                    setDraft(event.target.value);
+                    updateDraftText(event.target.value);
                     event.target.style.height = 'auto';
                     event.target.style.height = `${Math.min(event.target.scrollHeight, 132)}px`;
-                  }} onKeyDown={handleComposerKeyDown} placeholder={pendingPhoto || pendingVoiceNote ? 'Add a caption...' : 'Write a message...'} aria-label="Write a message" />
+                  }} onKeyDown={handleComposerKeyDown} placeholder={pendingPhoto || pendingVoiceNote ? 'Add a caption...' : 'Write a message... (*italic* **bold** `code`)'} aria-label="Write a message" />
                 )}
                 <div className="composer-bottom">
                   <div className="composer-actions-left">
                     <button
                       type="button"
+                      data-emoji-scope
+                      className={`icon-button attach-button ${emojiPickerOpen ? 'attach-button-active' : ''}`}
+                      onClick={() => {
+                        setPhotoTrayOpen(false);
+                        setSchedulePopoverOpen(false);
+                        setEmojiPickerOpen((open) => !open);
+                      }}
+                      disabled={isRecording}
+                      aria-label="Insert emoji"
+                      aria-expanded={emojiPickerOpen}
+                      title="Insert emoji"
+                    >
+                      <Icon name="smile" size={16} />
+                    </button>
+                    <button
+                      type="button"
                       data-photo-tray-scope
                       className={`icon-button attach-button ${photoTrayOpen ? 'attach-button-active' : ''}`}
                       onClick={() => {
+                        setEmojiPickerOpen(false);
                         setSchedulePopoverOpen(false);
                         setPhotoTrayOpen((open) => !open);
                       }}
@@ -2844,7 +3240,10 @@ export function App() {
                       type="button"
                       data-schedule-scope
                       className={`icon-button attach-button ${schedulePopoverOpen || scheduledFor ? 'attach-button-active' : ''}`}
-                      onClick={openSchedulePopover}
+                      onClick={() => {
+                        setEmojiPickerOpen(false);
+                        openSchedulePopover();
+                      }}
                       disabled={isRecording}
                       aria-label="Schedule message"
                       aria-expanded={schedulePopoverOpen}
@@ -2857,7 +3256,7 @@ export function App() {
                         ? 'Recording simulated voice note…'
                         : scheduledFor
                           ? 'Enter to schedule · Shift + Enter for a new line'
-                          : 'Enter to send · Shift + Enter for a new line'}
+                          : 'Enter to send · ↑ to edit last'}
                     </span>
                   </div>
                   <button
@@ -2875,6 +3274,28 @@ export function App() {
             </form>
             )}
             </div>
+            {sharedDrawerOpen && (
+              <SharedMediaDrawer
+                conversation={activeConversation}
+                selfSenderId={currentUser.senderId}
+                contactDisplayName={activeDisplayName}
+                playingVoiceId={playingVoiceId}
+                onClose={() => setSharedDrawerOpen(false)}
+                onOpenPhoto={(photo) => setLightboxPhoto(photo)}
+                onPlayVoice={toggleVoicePlayback}
+                onJumpToMessage={(messageId) => jumpToMessage(messageId, true)}
+              />
+            )}
+            </div>
+            {isDraggingFile && !activeConversation.blocked && (
+              <div className="chat-drop-overlay" aria-hidden="true">
+                <div className="chat-drop-card">
+                  <Icon name="image" size={28} />
+                  <strong>Drop photo to attach</strong>
+                  <span>Image will be staged in the composer</span>
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <div className="welcome-state"><div className="welcome-icon"><Icon name="message" size={30} /></div><h1>Your conversations, in one place.</h1><p>Select a conversation to pick up where you left off, or start a new one.</p><button className="new-message-button" onClick={openNewContactDialog}><Icon name="plus" size={17} /> New message</button></div>
@@ -2906,6 +3327,37 @@ export function App() {
         conversations={conversations}
         onClose={() => setForwardingMessage(null)}
         onForward={handleForwardSubmit}
+      />
+
+      <QuickSwitcherModal
+        isOpen={quickSwitcherOpen}
+        conversations={conversations}
+        activeConversationId={activeId}
+        drafts={drafts}
+        onClose={() => setQuickSwitcherOpen(false)}
+        onSelectConversation={(conversationId, messageId) => {
+          selectConversation(conversationId);
+          if (messageId) {
+            window.setTimeout(() => jumpToMessage(messageId, true), 120);
+          }
+        }}
+      />
+
+      <SettingsDialog
+        isOpen={settingsOpen}
+        profile={userProfile}
+        theme={theme}
+        defaultWallpaper={wallpaper}
+        defaultReadReceipts={readReceiptsEnabled}
+        conversationCount={conversations.length}
+        messageCount={totalMessageCount}
+        onClose={() => setSettingsOpen(false)}
+        onSaveProfile={setUserProfile}
+        onChangeTheme={setTheme}
+        onChangeDefaultWallpaper={setWallpaper}
+        onToggleDefaultReadReceipts={() => setReadReceiptsEnabled((prev) => !prev)}
+        onExportBackup={handleExportBackup}
+        onRestoreBackup={handleRestoreBackup}
       />
 
       <ConfirmDialog

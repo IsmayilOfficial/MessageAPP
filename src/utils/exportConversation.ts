@@ -1,5 +1,7 @@
-import { Conversation } from '../types/messages';
+import { ChatWallpaperId, isValidWallpaperId } from '../data/wallpapers';
+import { Conversation, ScheduledMessage, UserProfile } from '../types/messages';
 import { getContactProfile } from './contacts';
+import { getReplySummary } from './messageFormatting';
 
 function sanitizeFilenameSegment(value: string): string {
   const cleaned = value
@@ -39,7 +41,9 @@ export function buildConversationTextExport(
   const flags = [
     conversation.pinned ? 'Pinned' : null,
     conversation.archived ? 'Archived' : null,
+    conversation.muted ? 'Muted' : null,
     conversation.blocked ? 'Blocked' : null,
+    conversation.readReceipts === false ? 'Read receipts off' : null,
   ].filter(Boolean);
 
   const headerLines = [
@@ -47,7 +51,9 @@ export function buildConversationTextExport(
     `Handle: ${profile.handle}`,
     `Exported: ${formatExportTimestamp(exportedAt)}`,
     `Messages: ${conversation.messages.length}`,
+    ...(conversation.wallpaper ? [`Wallpaper: ${conversation.wallpaper}`] : []),
     ...(flags.length > 0 ? [`Status: ${flags.join(', ')}`] : []),
+    ...(conversation.privateNotes?.trim() ? [`Private notes: ${conversation.privateNotes.trim()}`] : []),
     '----------------------------------------',
   ];
 
@@ -61,8 +67,15 @@ export function buildConversationTextExport(
     const timestamp = formatExportTimestamp(message.sentDate);
     const statusSuffix = isOutgoing && message.status ? ` [${message.status}]` : '';
     const pinnedSuffix = message.pinned ? ' [Pinned]' : '';
-    const lines: string[] = [`[${timestamp}] ${senderLabel}${statusSuffix}${pinnedSuffix}:`];
+    const forwardedSuffix = message.forwarded ? ' [Forwarded]' : '';
+    const editedSuffix = message.editedAt ? ' [Edited]' : '';
+    const lines: string[] = [
+      `[${timestamp}] ${senderLabel}${statusSuffix}${pinnedSuffix}${forwardedSuffix}${editedSuffix}:`,
+    ];
 
+    if (message.replyTo) {
+      lines.push(`  > Replying to ${message.replyTo.senderName}: ${getReplySummary(message.replyTo)}`);
+    }
     if (message.text) {
       lines.push(`  ${message.text}`);
     }
@@ -105,9 +118,13 @@ export function buildConversationJsonExport(
       email: profile.email,
       phone: profile.phone,
       location: profile.location,
+      privateNotes: conversation.privateNotes ?? null,
       pinned: Boolean(conversation.pinned),
       archived: Boolean(conversation.archived),
+      muted: Boolean(conversation.muted),
       blocked: Boolean(conversation.blocked),
+      readReceipts: conversation.readReceipts ?? null,
+      wallpaper: conversation.wallpaper ?? null,
       unreadCount: conversation.unreadCount ?? 0,
     },
     messageCount: conversation.messages.length,
@@ -122,6 +139,9 @@ export function buildConversationJsonExport(
         text: message.text,
         status: isOutgoing ? (message.status ?? 'read') : undefined,
         pinned: Boolean(message.pinned),
+        forwarded: Boolean(message.forwarded),
+        editedAt: message.editedAt ?? undefined,
+        replyTo: message.replyTo ?? undefined,
         photo: message.photo ?? undefined,
         voiceNote: message.voiceNote ?? undefined,
         reactions: message.reactions ?? undefined,
@@ -130,6 +150,18 @@ export function buildConversationJsonExport(
   };
 
   return JSON.stringify(payload, null, 2);
+}
+
+function triggerDownload(content: string, filename: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function downloadConversationExport(
@@ -151,13 +183,126 @@ export function downloadConversationExport(
   const mimeType =
     format === 'json' ? 'application/json;charset=utf-8' : 'text/plain;charset=utf-8';
 
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerDownload(content, filename, mimeType);
+}
+
+export interface FullBackupPayload {
+  app: 'mellow';
+  version: 1;
+  exportedAt: string;
+  profile: UserProfile;
+  settings: {
+    theme: 'light' | 'dark';
+    wallpaper: ChatWallpaperId;
+    readReceiptsEnabled: boolean;
+  };
+  conversations: Conversation[];
+  scheduledMessages: ScheduledMessage[];
+  drafts: Record<string, string>;
+}
+
+export function downloadFullBackup(data: Omit<FullBackupPayload, 'app' | 'version' | 'exportedAt'>): void {
+  const payload: FullBackupPayload = {
+    app: 'mellow',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    ...data,
+  };
+  const dateStamp = payload.exportedAt.slice(0, 10);
+  triggerDownload(
+    JSON.stringify(payload, null, 2),
+    `mellow-backup-${dateStamp}.json`,
+    'application/json;charset=utf-8',
+  );
+}
+
+export function parseFullBackupJson(rawText: string): { ok: true; data: FullBackupPayload } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'That file is not valid JSON.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'Backup file format is unrecognized.' };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (!Array.isArray(record.conversations)) {
+    return { ok: false, error: 'Backup is missing a valid conversations list.' };
+  }
+
+  const validConversations = record.conversations.filter(
+    (item): item is Conversation =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as Conversation).id === 'string' &&
+          typeof (item as Conversation).contactName === 'string' &&
+          Array.isArray((item as Conversation).messages),
+      ),
+  );
+
+  if (validConversations.length === 0 && record.conversations.length > 0) {
+    return { ok: false, error: 'No valid conversations were found in this backup.' };
+  }
+
+  const rawProfile = (record.profile && typeof record.profile === 'object'
+    ? record.profile
+    : {}) as Record<string, unknown>;
+  const profile: UserProfile = {
+    displayName: typeof rawProfile.displayName === 'string' && rawProfile.displayName.trim()
+      ? rawProfile.displayName.trim()
+      : 'Alex Morgan',
+    handle: typeof rawProfile.handle === 'string' ? rawProfile.handle.trim() : '@alexmorgan',
+    statusText: typeof rawProfile.statusText === 'string' ? rawProfile.statusText.trim() : 'Available',
+  };
+
+  const rawSettings = (record.settings && typeof record.settings === 'object'
+    ? record.settings
+    : {}) as Record<string, unknown>;
+  const theme: 'light' | 'dark' = rawSettings.theme === 'dark' ? 'dark' : 'light';
+  const wallpaper: ChatWallpaperId =
+    typeof rawSettings.wallpaper === 'string' && isValidWallpaperId(rawSettings.wallpaper)
+      ? rawSettings.wallpaper
+      : 'default';
+  const readReceiptsEnabled =
+    typeof rawSettings.readReceiptsEnabled === 'boolean' ? rawSettings.readReceiptsEnabled : true;
+
+  const scheduledMessages: ScheduledMessage[] = Array.isArray(record.scheduledMessages)
+    ? record.scheduledMessages.filter(
+        (item): item is ScheduledMessage =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as ScheduledMessage).id === 'string' &&
+              typeof (item as ScheduledMessage).conversationId === 'string' &&
+              typeof (item as ScheduledMessage).scheduledFor === 'string',
+          ),
+      )
+    : [];
+
+  const drafts: Record<string, string> = {};
+  if (record.drafts && typeof record.drafts === 'object' && !Array.isArray(record.drafts)) {
+    for (const [key, value] of Object.entries(record.drafts as Record<string, unknown>)) {
+      if (typeof value === 'string' && value.trim()) {
+        drafts[key] = value;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      app: 'mellow',
+      version: 1,
+      exportedAt: typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),
+      profile,
+      settings: { theme, wallpaper, readReceiptsEnabled },
+      conversations: validConversations,
+      scheduledMessages,
+      drafts,
+    },
+  };
 }

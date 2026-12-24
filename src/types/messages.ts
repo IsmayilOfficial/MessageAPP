@@ -52,6 +52,12 @@ export interface ScheduledMessage {
 
 export type ConversationFilter = 'all' | 'unread' | 'pinned' | 'archived';
 
+export interface UserProfile {
+  displayName: string;
+  handle: string;
+  statusText: string;
+}
+
 export interface Conversation {
   id: string;
   contactName: string;
@@ -70,5 +76,6 @@ export interface Conversation {
   archived?: boolean;
   muted?: boolean;
   readReceipts?: boolean;
+  wallpaper?: string;
 }
 
