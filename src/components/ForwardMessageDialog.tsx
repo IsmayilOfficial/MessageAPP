@@ -5,6 +5,7 @@ import { getMessageSummary } from '../utils/messageFormatting';
 
 interface ForwardMessageDialogProps {
   message: ChatMessage | null;
+  bulkCount?: number;
   sourceConversationId: string | null;
   conversations: Conversation[];
   onClose: () => void;
@@ -13,6 +14,7 @@ interface ForwardMessageDialogProps {
 
 export function ForwardMessageDialog({
   message,
+  bulkCount = 1,
   sourceConversationId,
   conversations,
   onClose,
@@ -82,7 +84,9 @@ export function ForwardMessageDialog({
     >
       <form className="modal-card" onSubmit={handleSubmit} onClick={(event) => event.stopPropagation()}>
         <div className="modal-header">
-          <h2 id="forward-dialog-title">Forward message</h2>
+          <h2 id="forward-dialog-title">
+            {bulkCount > 1 ? `Forward ${bulkCount} messages` : 'Forward message'}
+          </h2>
           <button
             type="button"
             className="icon-button"
@@ -97,7 +101,7 @@ export function ForwardMessageDialog({
         </div>
 
         <div className="forward-preview">
-          <span className="forward-preview-label">Message</span>
+          <span className="forward-preview-label">{bulkCount > 1 ? `${bulkCount} selected messages` : 'Message'}</span>
           <p className="forward-preview-text">{getMessageSummary(message)}</p>
         </div>
 

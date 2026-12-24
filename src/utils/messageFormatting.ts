@@ -7,17 +7,23 @@ export function formatDurationLabel(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function getMessageSummary(message: Pick<ChatMessage, 'text' | 'photo' | 'voiceNote'>): string {
-  const trimmed = message.text.trim();
+function compactCodeFences(value: string): string {
+  return value.replace(/```[\w-]*\n?[\s\S]*?```/g, '[code]').replace(/\s+/g, ' ').trim();
+}
+
+export function getMessageSummary(message: Pick<ChatMessage, 'text' | 'photo' | 'voiceNote' | 'poll'>): string {
+  const trimmed = compactCodeFences(message.text);
   if (trimmed) return trimmed;
+  if (message.poll) return `Poll: ${message.poll.question}`;
   if (message.voiceNote) return `Voice note (${formatDurationLabel(message.voiceNote.durationSec)})`;
   if (message.photo) return `Photo: ${message.photo.alt}`;
   return 'Message';
 }
 
 export function getReplySummary(reply: ReplyReference): string {
-  const trimmed = reply.text.trim();
+  const trimmed = compactCodeFences(reply.text);
   if (trimmed) return trimmed;
+  if (reply.hasPoll) return 'Poll';
   if (reply.hasVoiceNote) return 'Voice note';
   if (reply.hasPhoto) return 'Photo';
   return 'Message';

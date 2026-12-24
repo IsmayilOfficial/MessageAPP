@@ -13,6 +13,27 @@ export interface PhotoAttachment {
 export interface VoiceNoteAttachment {
   durationSec: number;
   waveform: number[];
+  audioDataUrl?: string;
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  voterIds: string[];
+}
+
+export interface PollAttachment {
+  id: string;
+  question: string;
+  options: PollOption[];
+  allowMultiple?: boolean;
+  createdAt: string;
+}
+
+export interface GroupMember {
+  senderId: string;
+  displayName: string;
+  role?: 'admin' | 'member';
 }
 
 export interface ReplyReference {
@@ -22,6 +43,7 @@ export interface ReplyReference {
   text: string;
   hasPhoto?: boolean;
   hasVoiceNote?: boolean;
+  hasPoll?: boolean;
 }
 
 export interface ChatMessage {
@@ -31,10 +53,12 @@ export interface ChatMessage {
   text: string;
   photo?: PhotoAttachment;
   voiceNote?: VoiceNoteAttachment;
+  poll?: PollAttachment;
   reactions?: Record<string, string[]>;
   status?: MessageStatus;
   pinned?: boolean;
   pinnedAt?: string;
+  starred?: boolean;
   replyTo?: ReplyReference;
   editedAt?: string;
   forwarded?: boolean;
@@ -77,5 +101,6 @@ export interface Conversation {
   muted?: boolean;
   readReceipts?: boolean;
   wallpaper?: string;
+  isGroup?: boolean;
+  members?: GroupMember[];
 }
-

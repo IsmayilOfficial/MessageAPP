@@ -1,24 +1,34 @@
-import { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, ClipboardEvent, DragEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ContactManagerDialog } from './components/ContactManagerDialog';
 import { EmojiPickerPopover } from './components/EmojiPickerPopover';
 import { ForwardMessageDialog } from './components/ForwardMessageDialog';
+import { GroupChatDialog } from './components/GroupChatDialog';
 import { NewContactDialog, NewContactInput } from './components/NewContactDialog';
+import { PollCard } from './components/PollCard';
+import { PollCreatorModal } from './components/PollCreatorModal';
+import { OfflineBanner, PWAInstallButton } from './components/PWAInstallBanner';
 import { QuickSwitcherModal } from './components/QuickSwitcherModal';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SharedMediaDrawer } from './components/SharedMediaDrawer';
+import { StarredMessagesDialog } from './components/StarredMessagesDialog';
+import { AccentColor, isValidAccentColor, MessageDensity } from './data/accents';
 import { currentUser, initialConversations } from './data/initialMessages';
 import { samplePhotos } from './data/samplePhotos';
 import { CHAT_WALLPAPERS, ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
-import { ChatMessage, Conversation, ConversationFilter, MessageStatus, PhotoAttachment, ReplyReference, ScheduledMessage, UserProfile, VoiceNoteAttachment } from './types/messages';
+import { ChatMessage, Conversation, ConversationFilter, GroupMember, MessageStatus, PhotoAttachment, PollAttachment, ReplyReference, ScheduledMessage, UserProfile, VoiceNoteAttachment } from './types/messages';
 import { getContactDisplayName, getContactProfile, getInitials } from './utils/contacts';
 import { downloadConversationExport, downloadFullBackup, FullBackupPayload } from './utils/exportConversation';
-import { formatDateDivider, getCalendarDayKey, getReplySummary } from './utils/messageFormatting';
+import { formatDateDivider, getCalendarDayKey, getMessageSummary, getReplySummary } from './utils/messageFormatting';
 import { renderRichMessageText } from './utils/richText';
+import { playMessageChime } from './utils/sound';
 
 const STORAGE_KEY = 'mymessages.conversations.v1';
 const SCHEDULED_STORAGE_KEY = 'mymessages.scheduled.v1';
 const THEME_KEY = 'mymessages.theme.v1';
+const ACCENT_KEY = 'mymessages.accent.v1';
+const DENSITY_KEY = 'mymessages.density.v1';
+const SOUND_KEY = 'mymessages.sound.v1';
 const WALLPAPER_KEY = 'mymessages.wallpaper.v1';
 const READ_RECEIPTS_KEY = 'mymessages.readReceipts.v1';
 const PLAYBACK_SPEED_KEY = 'mymessages.playbackSpeed.v1';
@@ -130,6 +140,31 @@ function readDrafts(): Record<string, string> {
   return {};
 }
 
+function readAccent(): AccentColor {
+  try {
+    const saved = localStorage.getItem(ACCENT_KEY);
+    return isValidAccentColor(saved) ? saved : 'lavender';
+  } catch {
+    return 'lavender';
+  }
+}
+
+function readDensity(): MessageDensity {
+  try {
+    return localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable';
+  } catch {
+    return 'comfortable';
+  }
+}
+
+function readSoundEnabled(): boolean {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 const initials = getInitials;
 
 function formatTime(value: string) {
@@ -185,7 +220,7 @@ function formatScheduledTime(iso: string): string {
   return `${dayText} at ${timeText}`;
 }
 
-function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'chevronUp' | 'chevronDown' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock' | 'reply' | 'forward' | 'edit' | 'bell' | 'bellOff' | 'copy' | 'settings' | 'layoutPanel'; size?: number }) {
+function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'chevronUp' | 'chevronDown' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock' | 'reply' | 'forward' | 'edit' | 'bell' | 'bellOff' | 'copy' | 'settings' | 'layoutPanel' | 'star' | 'barChart' | 'checkSquare' | 'arrowDown'; size?: number }) {
   const paths: Record<string, ReactNode> = {
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
@@ -227,6 +262,10 @@ function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 
     copy: <><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
     settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" /></>,
     layoutPanel: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></>,
+    star: <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />,
+    barChart: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
+    checkSquare: <><polyline points="9 11 12 14 22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></>,
+    arrowDown: <><path d="M12 5v14M19 12l-7 7-7-7" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -419,6 +458,9 @@ export function App() {
   });
   const [userProfile, setUserProfile] = useState<UserProfile>(readProfile);
   const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
+  const [accent, setAccent] = useState<AccentColor>(readAccent);
+  const [density, setDensity] = useState<MessageDensity>(readDensity);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(readSoundEnabled);
   const [wallpaper, setWallpaper] = useState<ChatWallpaperId>(readWallpaper);
   const [readReceiptsEnabled, setReadReceiptsEnabled] = useState<boolean>(readReadReceipts);
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
@@ -426,8 +468,24 @@ export function App() {
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [sharedDrawerOpen, setSharedDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [groupDialogMode, setGroupDialogMode] = useState<'create' | 'manage' | null>(null);
+  const [starredOpen, setStarredOpen] = useState(false);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
+  const [bulkForwardingMessages, setBulkForwardingMessages] = useState<ChatMessage[]>([]);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(0);
+  const [recordingIsReal, setRecordingIsReal] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const dragCounterRef = useRef(0);
+  const messageScrollRef = useRef<HTMLElement>(null);
+  const isNearBottomRef = useRef(true);
+  const realAudioRef = useRef<HTMLAudioElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaChunksRef = useRef<Blob[]>([]);
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
@@ -464,7 +522,7 @@ export function App() {
   const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(0);
   const [newContactDialogOpen, setNewContactDialogOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{
-    kind: 'clear-all' | 'delete-chat' | 'reset-demo';
+    kind: 'clear-all' | 'delete-chat' | 'reset-demo' | 'clear-chat-messages';
     conversationId?: string;
     contactName?: string;
   } | null>(null);
@@ -543,6 +601,26 @@ export function App() {
   useEffect(() => {
     try { localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts)); } catch { /* Storage is optional. */ }
   }, [drafts]);
+
+  useEffect(() => {
+    document.documentElement.dataset.accent = accent;
+    try { localStorage.setItem(ACCENT_KEY, accent); } catch { /* Storage is optional. */ }
+  }, [accent]);
+
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+    try { localStorage.setItem(DENSITY_KEY, density); } catch { /* Storage is optional. */ }
+  }, [density]);
+
+  useEffect(() => {
+    try { localStorage.setItem(SOUND_KEY, String(soundEnabled)); } catch { /* Storage is optional. */ }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    if (realAudioRef.current) {
+      realAudioRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
 
   useEffect(() => {
     const handleGlobalShortcuts = (event: globalThis.KeyboardEvent) => {
@@ -729,12 +807,17 @@ export function App() {
       window.clearInterval(playbackIntervalRef.current);
       playbackIntervalRef.current = null;
     }
+    if (realAudioRef.current) {
+      realAudioRef.current.pause();
+      realAudioRef.current.src = '';
+      realAudioRef.current = null;
+    }
     voicePlaybackRef.current = null;
     setPlayingVoiceId(null);
     setVoiceProgress(0);
   };
 
-  const toggleVoicePlayback = (voiceId: string, durationSec: number) => {
+  const toggleVoicePlayback = (voiceId: string, durationSec: number, audioDataUrl?: string) => {
     if (playingVoiceId === voiceId) {
       stopPlayback();
       return;
@@ -742,6 +825,26 @@ export function App() {
     stopPlayback();
     setPlayingVoiceId(voiceId);
     setVoiceProgress(0);
+
+    if (audioDataUrl) {
+      try {
+        const audio = new Audio(audioDataUrl);
+        audio.playbackRate = playbackSpeedRef.current;
+        audio.ontimeupdate = () => {
+          if (audio.duration && Number.isFinite(audio.duration)) {
+            setVoiceProgress(Math.min(1, audio.currentTime / audio.duration));
+          }
+        };
+        audio.onended = () => stopPlayback();
+        audio.onerror = () => stopPlayback();
+        realAudioRef.current = audio;
+        void audio.play().catch(() => stopPlayback());
+        return;
+      } catch {
+        // Fall through to simulated playback if audio fails to initialize.
+      }
+    }
+
     voicePlaybackRef.current = {
       durationSec,
       progress: 0,
@@ -770,15 +873,44 @@ export function App() {
     }
   };
 
-  const startRecording = () => {
+  const releaseMediaStream = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    mediaChunksRef.current = [];
+  };
+
+  const startRecording = async () => {
     if (isRecording) return;
     stopPlayback();
     setPhotoTrayOpen(false);
+    setEmojiPickerOpen(false);
     setPendingVoiceNote(null);
     setRecordingElapsedMs(0);
     setRecordingBars(DEFAULT_WAVEFORM);
     setIsRecording(true);
+    setRecordingIsReal(false);
     recordingStartRef.current = Date.now();
+
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        const recorder = new MediaRecorder(stream);
+        mediaChunksRef.current = [];
+        recorder.ondataavailable = (event) => {
+          if (event.data.size > 0) mediaChunksRef.current.push(event.data);
+        };
+        recorder.start();
+        mediaRecorderRef.current = recorder;
+        setRecordingIsReal(true);
+      } catch {
+        // Gracefully fall back to simulated recording when mic permission is denied or unavailable.
+        setRecordingIsReal(false);
+      }
+    }
 
     recordingIntervalRef.current = window.setInterval(() => {
       const elapsed = Date.now() - recordingStartRef.current;
@@ -795,7 +927,13 @@ export function App() {
 
   const cancelRecording = () => {
     stopRecordingTimer();
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try { recorder.stop(); } catch { /* ignore */ }
+    }
+    releaseMediaStream();
     setIsRecording(false);
+    setRecordingIsReal(false);
     setRecordingElapsedMs(0);
   };
 
@@ -810,10 +948,33 @@ export function App() {
   const finishRecordingToStage = () => {
     if (!isRecording) return;
     stopRecordingTimer();
-    const recorded = buildRecordedVoiceNote();
+    const baseNote = buildRecordedVoiceNote();
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      const mimeType = recorder.mimeType || 'audio/webm';
+      recorder.onstop = () => {
+        const blob = new Blob(mediaChunksRef.current, { type: mimeType });
+        releaseMediaStream();
+        if (blob.size > 0 && blob.size <= 1_800_000) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+            setPendingVoiceNote({ ...baseNote, audioDataUrl: dataUrl });
+          };
+          reader.onerror = () => setPendingVoiceNote(baseNote);
+          reader.readAsDataURL(blob);
+        } else {
+          setPendingVoiceNote(baseNote);
+        }
+      };
+      try { recorder.stop(); } catch { releaseMediaStream(); setPendingVoiceNote(baseNote); }
+    } else {
+      releaseMediaStream();
+      setPendingVoiceNote(baseNote);
+    }
     setIsRecording(false);
+    setRecordingIsReal(false);
     setRecordingElapsedMs(0);
-    setPendingVoiceNote(recorded);
   };
 
   const selectConversation = (id: string) => {
@@ -844,6 +1005,11 @@ export function App() {
     setWallpaperMenuOpen(false);
     setPinnedDrawerOpen(false);
     setHighlightedMessageId(null);
+    setSelectedMessageIds([]);
+    setBulkForwardingMessages([]);
+    setShowScrollBottom(false);
+    setUnreadWhileScrolled(0);
+    isNearBottomRef.current = true;
     cancelRecording();
     stopPlayback();
     if (inputRef.current) {
@@ -1275,11 +1441,181 @@ export function App() {
     });
   };
 
+  const toggleMessageStar = (conversationId: string, messageId: string) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              messages: conversation.messages.map((msg) =>
+                msg.messageId === messageId ? { ...msg, starred: !msg.starred } : msg,
+              ),
+            }
+          : conversation,
+      ),
+    );
+  };
+
+  const toggleSelectMessage = (messageId: string) => {
+    setSelectedMessageIds((prev) =>
+      prev.includes(messageId) ? prev.filter((id) => id !== messageId) : [...prev, messageId],
+    );
+  };
+
+  const handleBulkDelete = () => {
+    if (!activeId || selectedMessageIds.length === 0) return;
+    const idSet = new Set(selectedMessageIds);
+    const count = selectedMessageIds.length;
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === activeId
+          ? { ...conversation, messages: conversation.messages.filter((msg) => !idSet.has(msg.messageId)) }
+          : conversation,
+      ),
+    );
+    setSelectedMessageIds([]);
+    showToast(`Deleted ${count} ${count === 1 ? 'message' : 'messages'}`);
+  };
+
+  const handleBulkForwardStart = () => {
+    if (!activeConversation || selectedMessageIds.length === 0) return;
+    const idSet = new Set(selectedMessageIds);
+    const selectedMsgs = activeConversation.messages.filter((msg) => idSet.has(msg.messageId));
+    if (selectedMsgs.length === 0) return;
+    setBulkForwardingMessages(selectedMsgs);
+    setForwardingMessage(selectedMsgs[0]);
+  };
+
+  const handleSendPoll = (poll: PollAttachment) => {
+    if (!activeId || activeConversation?.blocked) return;
+    setPollModalOpen(false);
+    deliverMessage(activeId, { text: '', poll });
+  };
+
+  const handleVotePoll = (conversationId: string, messageId: string, optionId: string) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              messages: conversation.messages.map((msg) => {
+                if (msg.messageId !== messageId || !msg.poll) return msg;
+                const { allowMultiple, options } = msg.poll;
+                const nextOptions = options.map((opt) => {
+                  const hasMe = opt.voterIds.includes(currentUser.senderId);
+                  if (opt.id === optionId) {
+                    return {
+                      ...opt,
+                      voterIds: hasMe
+                        ? opt.voterIds.filter((id) => id !== currentUser.senderId)
+                        : [...opt.voterIds, currentUser.senderId],
+                    };
+                  }
+                  if (!allowMultiple && hasMe) {
+                    return {
+                      ...opt,
+                      voterIds: opt.voterIds.filter((id) => id !== currentUser.senderId),
+                    };
+                  }
+                  return opt;
+                });
+                return { ...msg, poll: { ...msg.poll, options: nextOptions } };
+              }),
+            }
+          : conversation,
+      ),
+    );
+  };
+
+  const handleCreateGroup = (name: string, members: GroupMember[]) => {
+    const id = `group-${Date.now()}`;
+    const next: Conversation = {
+      id,
+      contactName: name,
+      contactHandle: `${members.length} members`,
+      title: name,
+      isGroup: true,
+      members,
+      messages: [],
+      unreadCount: 0,
+    };
+    setConversations((items) => [next, ...items]);
+    setGroupDialogMode(null);
+    setActiveId(id);
+    setMobileChatOpen(true);
+    setQuery('');
+    showToast(`Created group "${name}"`);
+  };
+
+  const handleUpdateGroup = (conversationId: string, name: string, members: GroupMember[]) => {
+    setConversations((items) =>
+      items.map((conv) =>
+        conv.id === conversationId
+          ? { ...conv, contactName: name, title: name, contactHandle: `${members.length} members`, members }
+          : conv,
+      ),
+    );
+    setGroupDialogMode(null);
+    showToast('Group details updated');
+  };
+
+  const clearChatMessages = (conversationId: string) => {
+    setConversations((items) =>
+      items.map((conv) =>
+        conv.id === conversationId ? { ...conv, messages: [], unreadCount: 0 } : conv,
+      ),
+    );
+    setSelectedMessageIds([]);
+    setConfirmAction(null);
+    showToast('Conversation messages cleared');
+  };
+
+  const handleComposerPaste = async (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!activeConversation || activeConversation.blocked) return;
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const imageItem = items.find((item) => item.type.startsWith('image/'));
+    if (!imageItem) return;
+    const file = imageItem.getAsFile();
+    if (!file) return;
+    event.preventDefault();
+    try {
+      const url = await readImageAsDataUrl(file);
+      setPendingPhoto({ url, alt: 'Pasted screenshot' });
+      showToast('Screenshot attached');
+    } catch {
+      showToast('Could not read pasted image');
+    }
+  };
+
+  const handleMessageScroll = () => {
+    const el = messageScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 120;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollBottom(!nearBottom);
+    if (nearBottom) {
+      setUnreadWhileScrolled(0);
+    }
+  };
+
+  const scrollToLatestMessage = () => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    setUnreadWhileScrolled(0);
+    setShowScrollBottom(false);
+  };
+
   const handleForwardSubmit = (targetConversationId: string, note: string) => {
-    if (!forwardingMessage) return;
+    const sourceMessages = bulkForwardingMessages.length > 0
+      ? bulkForwardingMessages
+      : forwardingMessage
+        ? [forwardingMessage]
+        : [];
+    if (sourceMessages.length === 0) return;
     const targetConv = conversations.find((item) => item.id === targetConversationId);
     if (!targetConv || targetConv.blocked) {
       setForwardingMessage(null);
+      setBulkForwardingMessages([]);
       return;
     }
     const baseTime = Date.now();
@@ -1295,19 +1631,21 @@ export function App() {
         status: 'sent',
       });
     }
-    const forwardedMsg: ChatMessage = {
-      sender: currentUser,
-      messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `${baseTime + 1}-fwd-${Math.random().toString(36).slice(2)}`,
-      sentDate: new Date(baseTime + 1).toISOString(),
-      text: forwardingMessage.text,
-      photo: forwardingMessage.photo,
-      voiceNote: forwardingMessage.voiceNote,
-      status: 'sent',
-      forwarded: true,
-    };
-    newMessages.push(forwardedMsg);
+    sourceMessages.forEach((src, idx) => {
+      newMessages.push({
+        sender: currentUser,
+        messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${baseTime + idx + 1}-fwd-${Math.random().toString(36).slice(2)}`,
+        sentDate: new Date(baseTime + idx + 1).toISOString(),
+        text: src.text,
+        photo: src.photo,
+        voiceNote: src.voiceNote,
+        poll: src.poll,
+        status: 'sent',
+        forwarded: true,
+      });
+    });
     const targetName = getContactDisplayName(targetConv);
 
     setConversations((items) =>
@@ -1318,6 +1656,8 @@ export function App() {
       ),
     );
     setForwardingMessage(null);
+    setBulkForwardingMessages([]);
+    setSelectedMessageIds([]);
 
     const idsToUpdate = new Set(newMessages.map((msg) => msg.messageId));
     timersRef.current.push(
@@ -1354,10 +1694,16 @@ export function App() {
       }, 1600),
     );
 
-    showToast(`Forwarded to ${targetName}`, 'Open chat', () => {
-      selectConversation(targetConversationId);
-      setToast(null);
-    });
+    showToast(
+      sourceMessages.length > 1
+        ? `Forwarded ${sourceMessages.length} messages to ${targetName}`
+        : `Forwarded to ${targetName}`,
+      'Open chat',
+      () => {
+        selectConversation(targetConversationId);
+        setToast(null);
+      },
+    );
   };
 
   const deliverMessage = (
@@ -1366,6 +1712,7 @@ export function App() {
       text: string;
       photo?: PhotoAttachment;
       voiceNote?: VoiceNoteAttachment;
+      poll?: PollAttachment;
       replyTo?: ReplyReference;
       forwarded?: boolean;
     },
@@ -1382,6 +1729,7 @@ export function App() {
       text: payload.text,
       photo: payload.photo,
       voiceNote: payload.voiceNote,
+      poll: payload.poll,
       replyTo: payload.replyTo,
       forwarded: payload.forwarded,
       status: 'sent',
@@ -1421,8 +1769,15 @@ export function App() {
     const existingReplyTimers = replyTimersRef.current[conversationId] ?? [];
     existingReplyTimers.forEach((timerId) => window.clearTimeout(timerId));
 
-    const replyText = createContactReply(payload.text, Boolean(payload.photo), Boolean(payload.voiceNote));
-    const contactName = getContactDisplayName(targetConversation) || 'Contact';
+    const replyText = payload.poll
+      ? `Nice poll! I'll cast my vote on "${payload.poll.question}".`
+      : createContactReply(payload.text, Boolean(payload.photo), Boolean(payload.voiceNote));
+    const otherGroupMembers = (targetConversation.members ?? []).filter((m) => m.senderId !== currentUser.senderId);
+    const chosenGroupSender = targetConversation.isGroup && otherGroupMembers.length > 0
+      ? otherGroupMembers[Math.floor(Date.now() / 1000) % otherGroupMembers.length]
+      : null;
+    const contactName = chosenGroupSender?.displayName ?? (getContactDisplayName(targetConversation) || 'Contact');
+    const senderId = chosenGroupSender?.senderId ?? (conversationId === 'john-smith' ? 'other' : `contact-${conversationId}`);
     const typingStartDelay = 1900;
     const typingDuration = Math.min(2400, 1200 + replyText.length * 18);
 
@@ -1431,11 +1786,9 @@ export function App() {
     }, typingStartDelay);
 
     const finishReplyTimer = window.setTimeout(() => {
+      const latestConv = conversationsRef.current.find((c) => c.id === conversationId);
       const replyMessage: ChatMessage = {
-        sender: {
-          senderId: conversationId === 'john-smith' ? 'other' : `contact-${conversationId}`,
-          displayName: contactName,
-        },
+        sender: { senderId, displayName: contactName },
         messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -1443,6 +1796,12 @@ export function App() {
         text: replyText,
       };
       setTypingByConversation((prev) => ({ ...prev, [conversationId]: false }));
+      if (soundEnabledRef.current && latestConv && !latestConv.muted) {
+        playMessageChime();
+      }
+      if (activeIdRef.current === conversationId && !isNearBottomRef.current) {
+        setUnreadWhileScrolled((prev) => prev + 1);
+      }
       setConversations((items) =>
         items.map((conversation) =>
           conversation.id === conversationId
@@ -1666,6 +2025,11 @@ export function App() {
     setSharedDrawerOpen(false);
     setPinnedDrawerOpen(false);
     setHighlightedMessageId(null);
+    setSelectedMessageIds([]);
+    setBulkForwardingMessages([]);
+    setShowScrollBottom(false);
+    setUnreadWhileScrolled(0);
+    isNearBottomRef.current = true;
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
@@ -1831,12 +2195,37 @@ export function App() {
                   className="header-menu-item"
                   onClick={() => {
                     setSidebarMenuOpen(false);
+                    setGroupDialogMode('create');
+                  }}
+                >
+                  <Icon name="users" size={14} />
+                  <span>New group chat</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header-menu-item"
+                  onClick={() => {
+                    setSidebarMenuOpen(false);
+                    setStarredOpen(true);
+                  }}
+                >
+                  <Icon name="star" size={14} />
+                  <span>Starred messages</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header-menu-item"
+                  onClick={() => {
+                    setSidebarMenuOpen(false);
                     setSettingsOpen(true);
                   }}
                 >
                   <Icon name="settings" size={14} />
                   <span>Profile &amp; settings</span>
                 </button>
+                <PWAInstallButton compact />
                 <div className="header-menu-divider" role="separator" />
                 <button
                   type="button"
@@ -1960,10 +2349,12 @@ export function App() {
                               </>
                             )
                             : lastMessage?.voiceNote
-                              ? (lastMessage.text ? `🎤 ${lastMessage.text}` : `🎤 Voice note (${formatDuration(lastMessage.voiceNote.durationSec)})`)
+                              ? (lastMessage.text ? `🎤 ${getMessageSummary(lastMessage)}` : `🎤 Voice note (${formatDuration(lastMessage.voiceNote.durationSec)})`)
                               : lastMessage?.photo
-                                ? (lastMessage.text ? `📷 ${lastMessage.text}` : '📷 Photo')
-                                : (lastMessage?.text || 'Start a conversation')}
+                                ? (lastMessage.text ? `📷 ${getMessageSummary(lastMessage)}` : '📷 Photo')
+                                : lastMessage
+                                  ? getMessageSummary(lastMessage)
+                                  : 'Start a conversation'}
                     </span>
                     {unreadCount > 0 && (
                       <span
@@ -2019,9 +2410,15 @@ export function App() {
               <button
                 type="button"
                 className="chat-header-identity"
-                onClick={() => openContactsDialog(activeConversation.id)}
-                aria-label={`View contact details for ${activeDisplayName}`}
-                title="View contact details"
+                onClick={() => {
+                  if (activeConversation.isGroup) {
+                    setGroupDialogMode('manage');
+                  } else {
+                    openContactsDialog(activeConversation.id);
+                  }
+                }}
+                aria-label={activeConversation.isGroup ? `Manage group ${activeDisplayName}` : `View contact details for ${activeDisplayName}`}
+                title={activeConversation.isGroup ? 'Manage group & members' : 'View contact details'}
               >
                 <Avatar name={activeDisplayName} />
                 <div className="chat-header-copy">
@@ -2033,13 +2430,15 @@ export function App() {
                         ? 'Blocked user'
                         : isActiveContactTyping
                           ? 'Typing...'
-                          : activeConversation.muted
-                            ? 'Muted · Conversation'
-                            : activeConversation.archived
-                              ? 'Archived conversation'
-                              : activeProfile?.hasNickname
-                                ? `${activeProfile.originalName} · Conversation`
-                                : 'Conversation'}
+                          : activeConversation.isGroup
+                            ? `${activeConversation.members?.length ?? 0} members${activeConversation.muted ? ' · Muted' : ''}`
+                            : activeConversation.muted
+                              ? 'Muted · Conversation'
+                              : activeConversation.archived
+                                ? 'Archived conversation'
+                                : activeProfile?.hasNickname
+                                  ? `${activeProfile.originalName} · Conversation`
+                                  : 'Conversation'}
                     </span>
                   </p>
                 </div>
@@ -2340,6 +2739,23 @@ export function App() {
                     <button
                       type="button"
                       role="menuitem"
+                      className="header-menu-item"
+                      disabled={activeConversation.messages.length === 0}
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setConfirmAction({
+                          kind: 'clear-chat-messages',
+                          conversationId: activeConversation.id,
+                          contactName: activeDisplayName,
+                        });
+                      }}
+                    >
+                      <Icon name="rotateCcw" size={14} />
+                      <span>Clear messages</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
                       className="header-menu-item header-menu-item-danger"
                       onClick={() => {
                         setHeaderMenuOpen(false);
@@ -2351,7 +2767,7 @@ export function App() {
                       }}
                     >
                       <Icon name="trash" size={14} />
-                      <span>Delete chat</span>
+                      <span>{activeConversation.isGroup ? 'Delete group' : 'Delete chat'}</span>
                     </button>
                   </div>
                 )}
@@ -2529,14 +2945,39 @@ export function App() {
 
             <div className="chat-body-layout">
             <div className="chat-wallpaper-surface" data-wallpaper={activeWallpaper}>
-              <section className="message-scroll" aria-label={`Messages with ${activeDisplayName}`}>
+              {selectedMessageIds.length > 0 && (
+                <div className="bulk-select-bar" role="toolbar" aria-label="Selected message actions">
+                  <span className="bulk-select-count">{selectedMessageIds.length} selected</span>
+                  <div className="bulk-select-actions">
+                    <button type="button" className="contact-secondary-button bulk-action-btn" onClick={handleBulkForwardStart}>
+                      <Icon name="forward" size={13} />
+                      <span>Forward</span>
+                    </button>
+                    <button type="button" className="contact-danger-button bulk-action-btn" onClick={handleBulkDelete}>
+                      <Icon name="trash" size={13} />
+                      <span>Delete</span>
+                    </button>
+                    <button type="button" className="icon-button" onClick={() => setSelectedMessageIds([])} aria-label="Cancel selection" title="Cancel">
+                      <Icon name="close" size={15} />
+                    </button>
+                  </div>
+                </div>
+              )}
+              <section
+                ref={messageScrollRef}
+                onScroll={handleMessageScroll}
+                className="message-scroll"
+                aria-label={`Messages with ${activeDisplayName}`}
+              >
               <div className="conversation-intro">
                 <Avatar name={activeDisplayName} large />
                 <h2>{activeDisplayName}</h2>
                 <p>
-                  {activeProfile?.hasNickname
-                    ? `${activeProfile.originalName} · This is the beginning of your conversation.`
-                    : 'This is the beginning of your conversation.'}
+                  {activeConversation.isGroup
+                    ? `${activeConversation.members?.length ?? 0} members · Group conversation`
+                    : activeProfile?.hasNickname
+                      ? `${activeProfile.originalName} · This is the beginning of your conversation.`
+                      : 'This is the beginning of your conversation.'}
                 </p>
               </div>
 
@@ -2554,8 +2995,12 @@ export function App() {
                     const menuOpen = openMessageMenuId === message.messageId;
                     const isEditing = editingMessage?.messageId === message.messageId;
                     const isPinned = Boolean(message.pinned);
+                    const isStarred = Boolean(message.starred);
+                    const isSelected = selectedMessageIds.includes(message.messageId);
+                    const selectionMode = selectedMessageIds.length > 0;
                     const isHighlighted = highlightedMessageId === message.messageId;
                     const isActiveSearchMatch = chatSearchOpen && activeSearchMatchId === message.messageId;
+                    const senderDisplayName = activeConversation.isGroup ? message.sender.displayName : activeDisplayName;
                     const reactionEntries = Object.entries(message.reactions ?? {}).filter(
                       ([, users]) => users.length > 0,
                     );
@@ -2579,12 +3024,30 @@ export function App() {
                               delete messageRefs.current[message.messageId];
                             }
                           }}
-                          className={`message-row ${outgoing ? 'message-outgoing' : 'message-incoming'} ${isHighlighted ? 'message-row-highlighted' : ''}`}
+                          className={`message-row ${outgoing ? 'message-outgoing' : 'message-incoming'} ${isHighlighted ? 'message-row-highlighted' : ''} ${isSelected ? 'message-row-selected' : ''}`}
+                          onClick={selectionMode ? () => toggleSelectMessage(message.messageId) : undefined}
                         >
-                          {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={activeDisplayName} />}</div>}
+                          {selectionMode && (
+                            <button
+                              type="button"
+                              className={`message-select-check ${isSelected ? 'message-select-check-active' : ''}`}
+                              aria-label={isSelected ? 'Deselect message' : 'Select message'}
+                              aria-pressed={isSelected}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                toggleSelectMessage(message.messageId);
+                              }}
+                            >
+                              {isSelected && <Icon name="check" size={11} />}
+                            </button>
+                          )}
+                          {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={senderDisplayName} />}</div>}
                           <div className="message-content">
+                            {!outgoing && activeConversation.isGroup && showSender && (
+                              <span className="group-sender-name">{senderDisplayName}</span>
+                            )}
                             <div className="message-bubble-row" data-reaction-scope data-message-menu-scope>
-                              <div className={`message-bubble ${outgoing ? 'bubble-outgoing' : 'bubble-incoming'} ${message.photo ? 'message-bubble-with-photo' : ''} ${message.voiceNote ? 'message-bubble-with-voice' : ''} ${isEditing ? 'message-bubble-editing' : ''}`}>
+                              <div className={`message-bubble ${outgoing ? 'bubble-outgoing' : 'bubble-incoming'} ${message.photo ? 'message-bubble-with-photo' : ''} ${message.voiceNote ? 'message-bubble-with-voice' : ''} ${message.poll ? 'message-bubble-with-poll' : ''} ${isEditing ? 'message-bubble-editing' : ''}`}>
                                 {message.forwarded && (
                                   <span className="message-forwarded-label">
                                     <Icon name="forward" size={11} />
@@ -2617,10 +3080,18 @@ export function App() {
                                     voiceNote={message.voiceNote}
                                     isPlaying={playingVoiceId === message.messageId}
                                     progress={playingVoiceId === message.messageId ? voiceProgress : 0}
-                                    onToggle={() => toggleVoicePlayback(message.messageId, message.voiceNote!.durationSec)}
+                                    onToggle={() => toggleVoicePlayback(message.messageId, message.voiceNote!.durationSec, message.voiceNote!.audioDataUrl)}
                                     playbackSpeed={playbackSpeed}
                                     onCycleSpeed={cyclePlaybackSpeed}
                                     variant={outgoing ? 'outgoing' : 'incoming'}
+                                  />
+                                )}
+                                {message.poll && (
+                                  <PollCard
+                                    poll={message.poll}
+                                    selfSenderId={currentUser.senderId}
+                                    outgoing={outgoing}
+                                    onVote={(optionId) => handleVotePoll(activeConversation.id, message.messageId, optionId)}
                                   />
                                 )}
                                 {isEditing && editingMessage ? (
@@ -2769,6 +3240,30 @@ export function App() {
                                     <Icon name="pin" size={14} />
                                     <span>{isPinned ? 'Unpin' : 'Pin'}</span>
                                   </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="header-menu-item"
+                                    onClick={() => {
+                                      toggleMessageStar(activeConversation.id, message.messageId);
+                                      setOpenMessageMenuId(null);
+                                    }}
+                                  >
+                                    <Icon name="star" size={14} />
+                                    <span>{isStarred ? 'Unstar' : 'Star'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="header-menu-item"
+                                    onClick={() => {
+                                      toggleSelectMessage(message.messageId);
+                                      setOpenMessageMenuId(null);
+                                    }}
+                                  >
+                                    <Icon name="checkSquare" size={14} />
+                                    <span>Select</span>
+                                  </button>
                                   {outgoing && message.text && (
                                     <button
                                       type="button"
@@ -2824,6 +3319,11 @@ export function App() {
                                   <span>Pinned</span>
                                 </span>
                               )}
+                              {isStarred && (
+                                <span className="message-starred-label" aria-label="Starred message" title="Starred">
+                                  <Icon name="star" size={10} />
+                                </span>
+                              )}
                               {message.editedAt && (
                                 <span className="message-edited-label" aria-label="Message edited">Edited</span>
                               )}
@@ -2873,6 +3373,20 @@ export function App() {
               )}
               <div ref={endRef} />
             </section>
+            {showScrollBottom && (
+              <button
+                type="button"
+                className="scroll-bottom-fab"
+                onClick={scrollToLatestMessage}
+                aria-label="Scroll to latest message"
+                title="Jump to latest"
+              >
+                {unreadWhileScrolled > 0 && (
+                  <span className="scroll-bottom-badge">{unreadWhileScrolled}</span>
+                )}
+                <Icon name="arrowDown" size={16} />
+              </button>
+            )}
 
             {activeConversation.blocked ? (
               <div className="composer">
@@ -3190,7 +3704,7 @@ export function App() {
                     updateDraftText(event.target.value);
                     event.target.style.height = 'auto';
                     event.target.style.height = `${Math.min(event.target.scrollHeight, 132)}px`;
-                  }} onKeyDown={handleComposerKeyDown} placeholder={pendingPhoto || pendingVoiceNote ? 'Add a caption...' : 'Write a message... (*italic* **bold** `code`)'} aria-label="Write a message" />
+                  }} onKeyDown={handleComposerKeyDown} onPaste={handleComposerPaste} placeholder={pendingPhoto || pendingVoiceNote ? 'Add a caption...' : 'Write a message... (*italic* **bold** `code`)'} aria-label="Write a message" />
                 )}
                 <div className="composer-bottom">
                   <div className="composer-actions-left">
@@ -3229,12 +3743,27 @@ export function App() {
                     <button
                       type="button"
                       className={`icon-button attach-button ${isRecording ? 'mic-button-recording' : pendingVoiceNote ? 'attach-button-active' : ''}`}
-                      onClick={isRecording ? finishRecordingToStage : startRecording}
+                      onClick={isRecording ? finishRecordingToStage : () => { void startRecording(); }}
                       aria-label={isRecording ? 'Stop recording voice note' : 'Record voice note'}
                       aria-pressed={isRecording}
                       title={isRecording ? 'Stop recording' : 'Record voice note'}
                     >
                       <Icon name={isRecording ? 'stop' : 'mic'} size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button attach-button"
+                      onClick={() => {
+                        setEmojiPickerOpen(false);
+                        setPhotoTrayOpen(false);
+                        setSchedulePopoverOpen(false);
+                        setPollModalOpen(true);
+                      }}
+                      disabled={isRecording}
+                      aria-label="Create poll"
+                      title="Create poll"
+                    >
+                      <Icon name="barChart" size={16} />
                     </button>
                     <button
                       type="button"
@@ -3253,7 +3782,7 @@ export function App() {
                     </button>
                     <span className="composer-hint">
                       {isRecording
-                        ? 'Recording simulated voice note…'
+                        ? (recordingIsReal ? 'Recording from microphone…' : 'Recording simulated voice note…')
                         : scheduledFor
                           ? 'Enter to schedule · Shift + Enter for a new line'
                           : 'Enter to send · ↑ to edit last'}
@@ -3323,9 +3852,13 @@ export function App() {
 
       <ForwardMessageDialog
         message={forwardingMessage}
+        bulkCount={bulkForwardingMessages.length || 1}
         sourceConversationId={activeId}
         conversations={conversations}
-        onClose={() => setForwardingMessage(null)}
+        onClose={() => {
+          setForwardingMessage(null);
+          setBulkForwardingMessages([]);
+        }}
         onForward={handleForwardSubmit}
       />
 
@@ -3343,10 +3876,42 @@ export function App() {
         }}
       />
 
+      <PollCreatorModal
+        isOpen={pollModalOpen}
+        onClose={() => setPollModalOpen(false)}
+        onCreate={handleSendPoll}
+      />
+
+      <GroupChatDialog
+        mode={groupDialogMode}
+        groupConversation={activeConversation?.isGroup ? activeConversation : null}
+        conversations={conversations}
+        selfSenderId={currentUser.senderId}
+        selfDisplayName={userProfile.displayName}
+        onClose={() => setGroupDialogMode(null)}
+        onCreateGroup={handleCreateGroup}
+        onUpdateGroup={handleUpdateGroup}
+      />
+
+      <StarredMessagesDialog
+        isOpen={starredOpen}
+        conversations={conversations}
+        selfSenderId={currentUser.senderId}
+        onClose={() => setStarredOpen(false)}
+        onJump={(conversationId, messageId) => {
+          selectConversation(conversationId);
+          window.setTimeout(() => jumpToMessage(messageId, true), 120);
+        }}
+        onUnstar={(conversationId, messageId) => toggleMessageStar(conversationId, messageId)}
+      />
+
       <SettingsDialog
         isOpen={settingsOpen}
         profile={userProfile}
         theme={theme}
+        accent={accent}
+        density={density}
+        soundEnabled={soundEnabled}
         defaultWallpaper={wallpaper}
         defaultReadReceipts={readReceiptsEnabled}
         conversationCount={conversations.length}
@@ -3354,6 +3919,9 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         onSaveProfile={setUserProfile}
         onChangeTheme={setTheme}
+        onChangeAccent={setAccent}
+        onChangeDensity={setDensity}
+        onToggleSound={() => setSoundEnabled((prev) => !prev)}
         onChangeDefaultWallpaper={setWallpaper}
         onToggleDefaultReadReceipts={() => setReadReceiptsEnabled((prev) => !prev)}
         onExportBackup={handleExportBackup}
@@ -3365,29 +3933,37 @@ export function App() {
         title={
           confirmAction?.kind === 'clear-all'
             ? 'Clear all conversation history?'
-            : confirmAction?.kind === 'delete-chat'
-              ? `Delete chat with ${confirmAction.contactName ?? 'this contact'}?`
-              : 'Reset demo data?'
+            : confirmAction?.kind === 'clear-chat-messages'
+              ? `Clear messages with ${confirmAction.contactName ?? 'this contact'}?`
+              : confirmAction?.kind === 'delete-chat'
+                ? `Delete chat with ${confirmAction.contactName ?? 'this contact'}?`
+                : 'Reset demo data?'
         }
         description={
           confirmAction?.kind === 'clear-all'
             ? 'This permanently removes all conversations, messages, and scheduled messages stored in this browser.'
-            : confirmAction?.kind === 'delete-chat'
-              ? 'This permanently deletes this conversation, its message history, and any scheduled messages in it.'
-              : 'This replaces your current conversations and scheduled messages with the original demo workspace.'
+            : confirmAction?.kind === 'clear-chat-messages'
+              ? 'This removes all messages in this thread while keeping the contact and your notes.'
+              : confirmAction?.kind === 'delete-chat'
+                ? 'This permanently deletes this conversation, its message history, and any scheduled messages in it.'
+                : 'This replaces your current conversations and scheduled messages with the original demo workspace.'
         }
         confirmLabel={
           confirmAction?.kind === 'clear-all'
             ? 'Clear all history'
-            : confirmAction?.kind === 'delete-chat'
-              ? 'Delete chat'
-              : 'Reset demo data'
+            : confirmAction?.kind === 'clear-chat-messages'
+              ? 'Clear messages'
+              : confirmAction?.kind === 'delete-chat'
+                ? 'Delete chat'
+                : 'Reset demo data'
         }
         onCancel={() => setConfirmAction(null)}
         onConfirm={() => {
           if (!confirmAction) return;
           if (confirmAction.kind === 'clear-all') {
             clearAllHistory();
+          } else if (confirmAction.kind === 'clear-chat-messages' && confirmAction.conversationId) {
+            clearChatMessages(confirmAction.conversationId);
           } else if (confirmAction.kind === 'delete-chat' && confirmAction.conversationId) {
             deleteConversation(confirmAction.conversationId);
           } else if (confirmAction.kind === 'reset-demo') {
@@ -3395,6 +3971,8 @@ export function App() {
           }
         }}
       />
+
+      <OfflineBanner />
 
       {toast && (
         <div key={toast.id} className="app-toast" role="status" aria-live="polite">

@@ -131,5 +131,47 @@ export const initialConversations: Conversation[] = [
       },
     ],
   },
+  {
+    id: 'weekend-crew',
+    contactName: 'Weekend Crew',
+    contactHandle: '4 members',
+    contactBio: 'Coffee walks, lunch votes, and weekend plans.',
+    title: 'Weekend Crew',
+    isGroup: true,
+    pinned: false,
+    unreadCount: 0,
+    archived: false,
+    members: [
+      { senderId: 'self', displayName: 'FM corporation', role: 'admin' },
+      { senderId: 'contact-alex-rivera', displayName: 'Alex Rivera', role: 'member' },
+      { senderId: 'contact-elena-kask', displayName: 'Elena Kask', role: 'member' },
+      { senderId: 'other', displayName: 'John Smith', role: 'member' },
+    ],
+    messages: [
+      {
+        sender: { senderId: 'contact-alex-rivera', displayName: 'Alex Rivera' },
+        messageId: 'grp-1',
+        sentDate: hourAgo,
+        text: 'Quick vote for Saturday brunch?',
+        poll: {
+          id: 'poll-saturday-brunch',
+          question: 'Where should we grab Saturday brunch?',
+          allowMultiple: false,
+          createdAt: hourAgo,
+          options: [
+            { id: 'opt-1', label: 'Riverfront Bakery', voterIds: ['contact-alex-rivera', 'contact-elena-kask'] },
+            { id: 'opt-2', label: 'Corner Roasters', voterIds: ['other'] },
+            { id: 'opt-3', label: 'Market Pancakes', voterIds: [] },
+          ],
+        },
+      },
+      {
+        sender: { senderId: 'contact-elena-kask', displayName: 'Elena Kask' },
+        messageId: 'grp-2',
+        sentDate: hourAgo,
+        text: 'I dropped the directions snippet here too:\n```txt\nMeet at 10:30 AM\nTable under Alex\n```',
+        starred: true,
+      },
+    ],
+  },
 ];
-

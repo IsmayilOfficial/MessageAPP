@@ -1,12 +1,17 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
+import { ACCENT_PRESETS, AccentColor, MessageDensity } from '../data/accents';
 import { CHAT_WALLPAPERS, ChatWallpaperId } from '../data/wallpapers';
 import { UserProfile } from '../types/messages';
 import { FullBackupPayload, parseFullBackupJson } from '../utils/exportConversation';
+import { PWAInstallButton } from './PWAInstallBanner';
 
 interface SettingsDialogProps {
   isOpen: boolean;
   profile: UserProfile;
   theme: 'light' | 'dark';
+  accent: AccentColor;
+  density: MessageDensity;
+  soundEnabled: boolean;
   defaultWallpaper: ChatWallpaperId;
   defaultReadReceipts: boolean;
   conversationCount: number;
@@ -14,6 +19,9 @@ interface SettingsDialogProps {
   onClose: () => void;
   onSaveProfile: (profile: UserProfile) => void;
   onChangeTheme: (theme: 'light' | 'dark') => void;
+  onChangeAccent: (accent: AccentColor) => void;
+  onChangeDensity: (density: MessageDensity) => void;
+  onToggleSound: () => void;
   onChangeDefaultWallpaper: (wallpaper: ChatWallpaperId) => void;
   onToggleDefaultReadReceipts: () => void;
   onExportBackup: () => void;
@@ -24,6 +32,9 @@ export function SettingsDialog({
   isOpen,
   profile,
   theme,
+  accent,
+  density,
+  soundEnabled,
   defaultWallpaper,
   defaultReadReceipts,
   conversationCount,
@@ -31,6 +42,9 @@ export function SettingsDialog({
   onClose,
   onSaveProfile,
   onChangeTheme,
+  onChangeAccent,
+  onChangeDensity,
+  onToggleSound,
   onChangeDefaultWallpaper,
   onToggleDefaultReadReceipts,
   onExportBackup,
@@ -198,6 +212,67 @@ export function SettingsDialog({
 
           <div className="settings-row">
             <div>
+              <strong>Message density</strong>
+              <span>Adjust spacing between messages in threads</span>
+            </div>
+            <div className="settings-segmented" role="group" aria-label="Message density">
+              <button
+                type="button"
+                className={`settings-seg-btn ${density === 'comfortable' ? 'settings-seg-btn-active' : ''}`}
+                onClick={() => onChangeDensity('comfortable')}
+              >
+                Comfortable
+              </button>
+              <button
+                type="button"
+                className={`settings-seg-btn ${density === 'compact' ? 'settings-seg-btn-active' : ''}`}
+                onClick={() => onChangeDensity('compact')}
+              >
+                Compact
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-wallpaper-row">
+            <span className="settings-sub-label">Accent color</span>
+            <div className="settings-accent-grid">
+              {ACCENT_PRESETS.map((preset) => {
+                const active = accent === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`settings-wallpaper-chip ${active ? 'settings-wallpaper-chip-active' : ''}`}
+                    onClick={() => onChangeAccent(preset.id)}
+                    aria-pressed={active}
+                  >
+                    <span className="settings-accent-dot" style={{ backgroundColor: preset.swatch }} aria-hidden="true" />
+                    <span>{preset.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div>
+              <strong>Notification chime</strong>
+              <span>Play a soft sound for incoming unmuted replies</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={soundEnabled}
+              aria-label="Toggle notification chime"
+              className={`menu-switch ${soundEnabled ? 'menu-switch-on' : ''}`}
+              onClick={onToggleSound}
+            >
+              <span className="menu-switch-thumb" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="settings-row">
+            <div>
               <strong>Default read receipts</strong>
               <span>Used for conversations without a custom setting</span>
             </div>
@@ -235,11 +310,12 @@ export function SettingsDialog({
         </div>
 
         <div className="settings-section">
-          <h3>Backup &amp; restore</h3>
+          <h3>Backup &amp; app</h3>
           <p className="settings-helper">
             Currently storing {conversationCount} conversations and {messageCount} messages locally in this browser.
           </p>
           <div className="settings-backup-actions">
+            <PWAInstallButton />
             <button type="button" className="contact-secondary-button" onClick={onExportBackup}>
               Export full backup (.json)
             </button>
