@@ -15,6 +15,15 @@ export interface VoiceNoteAttachment {
   waveform: number[];
 }
 
+export interface ReplyReference {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  hasPhoto?: boolean;
+  hasVoiceNote?: boolean;
+}
+
 export interface ChatMessage {
   sender: Sender;
   messageId: string;
@@ -26,6 +35,9 @@ export interface ChatMessage {
   status?: MessageStatus;
   pinned?: boolean;
   pinnedAt?: string;
+  replyTo?: ReplyReference;
+  editedAt?: string;
+  forwarded?: boolean;
 }
 
 export interface ScheduledMessage {
@@ -56,5 +68,7 @@ export interface Conversation {
   unreadCount?: number;
   pinned?: boolean;
   archived?: boolean;
+  muted?: boolean;
+  readReceipts?: boolean;
 }
 

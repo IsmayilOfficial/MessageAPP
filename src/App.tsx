@@ -1,11 +1,15 @@
 import { ChangeEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { ContactManagerDialog } from './components/ContactManagerDialog';
+import { ForwardMessageDialog } from './components/ForwardMessageDialog';
+import { NewContactDialog, NewContactInput } from './components/NewContactDialog';
 import { currentUser, initialConversations } from './data/initialMessages';
 import { samplePhotos } from './data/samplePhotos';
 import { CHAT_WALLPAPERS, ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
-import { ChatMessage, Conversation, ConversationFilter, MessageStatus, PhotoAttachment, ScheduledMessage, VoiceNoteAttachment } from './types/messages';
+import { ChatMessage, Conversation, ConversationFilter, MessageStatus, PhotoAttachment, ReplyReference, ScheduledMessage, VoiceNoteAttachment } from './types/messages';
 import { getContactDisplayName, getContactProfile, getInitials } from './utils/contacts';
 import { downloadConversationExport } from './utils/exportConversation';
+import { formatDateDivider, getCalendarDayKey, getReplySummary, splitTextBySearch } from './utils/messageFormatting';
 
 const STORAGE_KEY = 'mymessages.conversations.v1';
 const SCHEDULED_STORAGE_KEY = 'mymessages.scheduled.v1';
@@ -131,7 +135,7 @@ function formatScheduledTime(iso: string): string {
   return `${dayText} at ${timeText}`;
 }
 
-function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock'; size?: number }) {
+function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 'send' | 'smile' | 'paperclip' | 'more' | 'back' | 'message' | 'chevron' | 'chevronUp' | 'chevronDown' | 'check' | 'checkDouble' | 'image' | 'close' | 'mic' | 'stop' | 'play' | 'pause' | 'trash' | 'pin' | 'archive' | 'mail' | 'rotateCcw' | 'users' | 'ban' | 'download' | 'fileText' | 'palette' | 'clock' | 'reply' | 'forward' | 'edit' | 'bell' | 'bellOff'; size?: number }) {
   const paths: Record<string, ReactNode> = {
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
@@ -144,6 +148,8 @@ function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 
     back: <path d="m15 18-6-6 6-6" />,
     message: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" /></>,
     chevron: <path d="m9 18 6-6-6-6" />,
+    chevronUp: <path d="m18 15-6-6-6 6" />,
+    chevronDown: <path d="m6 9 6 6 6-6" />,
     check: <path d="M5 12.5 9.5 17 19 7.5" />,
     checkDouble: <><path d="M2.5 12.5 7 17l9.5-9.5" /><path d="M9.5 16.5 11 18l10.5-10.5" /></>,
     image: <><rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="m21 16-5-5-6 6-2-2-5 5" /></>,
@@ -163,6 +169,11 @@ function Icon({ name, size = 18 }: { name: 'search' | 'plus' | 'moon' | 'sun' | 
     fileText: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><path d="M16 13H8M16 17H8M10 9H8" /></>,
     palette: <><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z" /></>,
     clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    reply: <><polyline points="9 17 4 12 9 7" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></>,
+    forward: <><polyline points="15 17 20 12 15 7" /><path d="M4 18v-2a4 4 0 0 1 4-4h12" /></>,
+    edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></>,
+    bell: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
+    bellOff: <><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5" /><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /><path d="m2 2 20 20" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -350,7 +361,7 @@ export function App() {
   const [draft, setDraft] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(readTheme);
   const [wallpaper, setWallpaper] = useState<ChatWallpaperId>(readWallpaper);
-  const [readReceiptsEnabled, setReadReceiptsEnabled] = useState<boolean>(readReadReceipts);
+  const [readReceiptsEnabled] = useState<boolean>(readReadReceipts);
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
@@ -379,17 +390,42 @@ export function App() {
   const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(readPlaybackSpeed);
   const [pinnedDrawerOpen, setPinnedDrawerOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [openMessageMenuId, setOpenMessageMenuId] = useState<string | null>(null);
+  const [replyTarget, setReplyTarget] = useState<{ conversationId: string; ref: ReplyReference } | null>(null);
+  const [editingMessage, setEditingMessage] = useState<{ messageId: string; text: string } | null>(null);
+  const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [activeSearchMatchIdx, setActiveSearchMatchIdx] = useState(0);
+  const [newContactDialogOpen, setNewContactDialogOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: 'clear-all' | 'delete-chat' | 'reset-demo';
+    conversationId?: string;
+    contactName?: string;
+  } | null>(null);
+  const [unreadMarker, setUnreadMarker] = useState<{ conversationId: string; firstUnreadMessageId: string } | null>(null);
+  const [toast, setToast] = useState<{
+    id: number;
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
+  const chatSearchInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const highlightTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const timersRef = useRef<number[]>([]);
   const replyTimersRef = useRef<Record<string, number[]>>({});
   const recordingIntervalRef = useRef<number | null>(null);
   const recordingStartRef = useRef<number>(0);
   const playbackIntervalRef = useRef<number | null>(null);
   const voicePlaybackRef = useRef<{ durationSec: number; progress: number; lastTickAt: number } | null>(null);
+  const conversationsRef = useRef<Conversation[]>(conversations);
+  conversationsRef.current = conversations;
   const activeIdRef = useRef<string | null>(activeId);
   activeIdRef.current = activeId;
   const readReceiptsRef = useRef(readReceiptsEnabled);
@@ -406,6 +442,7 @@ export function App() {
       if (recordingIntervalRef.current !== null) window.clearInterval(recordingIntervalRef.current);
       if (playbackIntervalRef.current !== null) window.clearInterval(playbackIntervalRef.current);
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -434,12 +471,23 @@ export function App() {
     try { localStorage.setItem(PLAYBACK_SPEED_KEY, String(playbackSpeed)); } catch { /* Storage is optional. */ }
   }, [playbackSpeed]);
 
+  const showToast = (message: string, actionLabel?: string, onAction?: () => void) => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), message, actionLabel, onAction });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, actionLabel ? 5000 : 2800);
+  };
+
   useEffect(() => {
-    if (!openPickerId && !photoTrayOpen && !schedulePopoverOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
+    if (!openPickerId && !openMessageMenuId && !photoTrayOpen && !schedulePopoverOpen && !lightboxPhoto && !headerMenuOpen && !sidebarMenuOpen && !contactsDialogOpen && !pinnedDrawerOpen && !wallpaperMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (openPickerId && !target?.closest('[data-reaction-scope]')) {
         setOpenPickerId(null);
+      }
+      if (openMessageMenuId && !target?.closest('[data-message-menu-scope]')) {
+        setOpenMessageMenuId(null);
       }
       if (photoTrayOpen && !target?.closest('[data-photo-tray-scope]')) {
         setPhotoTrayOpen(false);
@@ -460,6 +508,7 @@ export function App() {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpenPickerId(null);
+        setOpenMessageMenuId(null);
         setPhotoTrayOpen(false);
         setSchedulePopoverOpen(false);
         setHeaderMenuOpen(false);
@@ -476,11 +525,49 @@ export function App() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openPickerId, photoTrayOpen, schedulePopoverOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
+  }, [openPickerId, openMessageMenuId, photoTrayOpen, schedulePopoverOpen, lightboxPhoto, headerMenuOpen, sidebarMenuOpen, contactsDialogOpen, pinnedDrawerOpen, wallpaperMenuOpen]);
+
+  useEffect(() => {
+    if (chatSearchOpen) {
+      const frame = window.requestAnimationFrame(() => chatSearchInputRef.current?.focus());
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [chatSearchOpen]);
+
+  useEffect(() => {
+    if (editingMessage) {
+      const frame = window.requestAnimationFrame(() => {
+        const el = editInputRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [editingMessage?.messageId]);
 
   const activeConversation = conversations.find((item) => item.id === activeId) ?? null;
   const activeDisplayName = activeConversation ? getContactDisplayName(activeConversation) : '';
   const activeProfile = activeConversation ? getContactProfile(activeConversation) : null;
+  const activeReadReceiptsEnabled = activeConversation
+    ? (activeConversation.readReceipts ?? readReceiptsEnabled)
+    : readReceiptsEnabled;
+  const activeReplyTarget = replyTarget && replyTarget.conversationId === activeId ? replyTarget.ref : null;
+  const activeUnreadMarkerId = unreadMarker && unreadMarker.conversationId === activeId
+    ? unreadMarker.firstUnreadMessageId
+    : null;
+  const chatSearchMatches = useMemo(() => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    if (!chatSearchOpen || !q || !activeConversation) return [];
+    return activeConversation.messages
+      .filter((message) => message.text.toLowerCase().includes(q))
+      .map((message) => message.messageId);
+  }, [chatSearchOpen, chatSearchQuery, activeConversation]);
+  const safeSearchMatchIdx = chatSearchMatches.length > 0
+    ? activeSearchMatchIdx % chatSearchMatches.length
+    : 0;
+  const activeSearchMatchId = chatSearchMatches[safeSearchMatchIdx] ?? null;
   const activeScheduledMessages = useMemo(() => {
     if (!activeId) return [];
     return scheduledMessages
@@ -621,9 +708,24 @@ export function App() {
   };
 
   const selectConversation = (id: string) => {
+    const target = conversations.find((item) => item.id === id);
+    if (target && (target.unreadCount ?? 0) > 0) {
+      const incomingMessages = target.messages.filter((msg) => msg.sender.senderId !== currentUser.senderId);
+      const count = Math.min(target.unreadCount ?? 0, incomingMessages.length);
+      const firstUnread = count > 0 ? incomingMessages[incomingMessages.length - count] : null;
+      setUnreadMarker(firstUnread ? { conversationId: id, firstUnreadMessageId: firstUnread.messageId } : null);
+    } else {
+      setUnreadMarker(null);
+    }
     setActiveId(id);
     setMobileChatOpen(true);
     setOpenPickerId(null);
+    setOpenMessageMenuId(null);
+    setEditingMessage(null);
+    setReplyTarget((prev) => (prev?.conversationId === id ? prev : null));
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
+    setActiveSearchMatchIdx(0);
     setPhotoTrayOpen(false);
     setSchedulePopoverOpen(false);
     setScheduleError(null);
@@ -671,6 +773,49 @@ export function App() {
       ),
     );
     setHeaderMenuOpen(false);
+  };
+
+  const toggleConversationMute = (id: string) => {
+    const target = conversations.find((item) => item.id === id);
+    const nextMuted = !target?.muted;
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id ? { ...conversation, muted: nextMuted } : conversation,
+      ),
+    );
+    setHeaderMenuOpen(false);
+    showToast(nextMuted ? 'Notifications muted for this chat' : 'Notifications unmuted');
+  };
+
+  const toggleConversationReadReceipts = (id: string) => {
+    setConversations((items) =>
+      items.map((conversation) => {
+        if (conversation.id !== id) return conversation;
+        const current = conversation.readReceipts ?? readReceiptsEnabled;
+        return { ...conversation, readReceipts: !current };
+      }),
+    );
+  };
+
+  const deleteConversation = (id: string) => {
+    const remaining = conversations.filter((item) => item.id !== id);
+    const pendingTimers = replyTimersRef.current[id] ?? [];
+    pendingTimers.forEach((timerId) => window.clearTimeout(timerId));
+    delete replyTimersRef.current[id];
+    setConversations(remaining);
+    setScheduledMessages((prev) => prev.filter((item) => item.conversationId !== id));
+    if (activeId === id) {
+      setActiveId(remaining.find((item) => !item.archived)?.id ?? remaining[0]?.id ?? null);
+      setMobileChatOpen(false);
+      setUnreadMarker(null);
+      setReplyTarget(null);
+      setEditingMessage(null);
+      setChatSearchOpen(false);
+      setChatSearchQuery('');
+    }
+    setHeaderMenuOpen(false);
+    setConfirmAction(null);
+    showToast('Conversation deleted');
   };
 
   const handleSelectPhoto = (photo: PhotoAttachment) => {
@@ -746,11 +891,15 @@ export function App() {
     );
   };
 
-  const jumpToMessage = (messageId: string) => {
+  const jumpToMessage = (messageId: string, warnIfMissing = false) => {
     const node = messageRefs.current[messageId];
-    if (node) {
-      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!node) {
+      if (warnIfMissing) {
+        showToast('Original message is no longer available');
+      }
+      return;
     }
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setPinnedDrawerOpen(false);
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current);
@@ -761,11 +910,205 @@ export function App() {
     }, 1800);
   };
 
+  const navigateSearchMatch = (direction: 1 | -1) => {
+    if (chatSearchMatches.length === 0) return;
+    const nextIndex = (safeSearchMatchIdx + direction + chatSearchMatches.length) % chatSearchMatches.length;
+    setActiveSearchMatchIdx(nextIndex);
+    jumpToMessage(chatSearchMatches[nextIndex]);
+  };
+
+  useEffect(() => {
+    if (chatSearchOpen && chatSearchQuery.trim() && chatSearchMatches.length > 0) {
+      const targetId = chatSearchMatches[safeSearchMatchIdx];
+      const node = messageRefs.current[targetId];
+      node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [chatSearchOpen, chatSearchQuery, chatSearchMatches.length]);
+
+  const startReply = (message: ChatMessage) => {
+    if (!activeId || !activeConversation) return;
+    const senderName = message.sender.senderId === currentUser.senderId
+      ? 'You'
+      : getContactDisplayName(activeConversation);
+    setReplyTarget({
+      conversationId: activeId,
+      ref: {
+        messageId: message.messageId,
+        senderId: message.sender.senderId,
+        senderName,
+        text: message.text,
+        hasPhoto: Boolean(message.photo),
+        hasVoiceNote: Boolean(message.voiceNote),
+      },
+    });
+    setOpenMessageMenuId(null);
+    setEditingMessage(null);
+    inputRef.current?.focus();
+  };
+
+  const startEditMessage = (message: ChatMessage) => {
+    setEditingMessage({ messageId: message.messageId, text: message.text });
+    setOpenMessageMenuId(null);
+    setOpenPickerId(null);
+  };
+
+  const saveEditedMessage = () => {
+    if (!editingMessage || !activeId) return;
+    const trimmed = editingMessage.text.trim();
+    if (!trimmed) return;
+    const targetId = editingMessage.messageId;
+    const editedAt = new Date().toISOString();
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === activeId
+          ? {
+              ...conversation,
+              messages: conversation.messages.map((message) =>
+                message.messageId === targetId
+                  ? { ...message, text: trimmed, editedAt }
+                  : message,
+              ),
+            }
+          : conversation,
+      ),
+    );
+    setEditingMessage(null);
+    showToast('Message updated');
+  };
+
+  const deleteMessage = (messageId: string) => {
+    if (!activeId) return;
+    const conversationId = activeId;
+    const conversation = conversations.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    const removedIndex = conversation.messages.findIndex((item) => item.messageId === messageId);
+    if (removedIndex === -1) return;
+    const removedMessage = conversation.messages[removedIndex];
+
+    setOpenMessageMenuId(null);
+    setOpenPickerId(null);
+    if (editingMessage?.messageId === messageId) setEditingMessage(null);
+    if (replyTarget?.ref.messageId === messageId) setReplyTarget(null);
+    if (playingVoiceId === messageId) stopPlayback();
+
+    setConversations((items) =>
+      items.map((item) =>
+        item.id === conversationId
+          ? { ...item, messages: item.messages.filter((msg) => msg.messageId !== messageId) }
+          : item,
+      ),
+    );
+
+    showToast('Message deleted', 'Undo', () => {
+      setConversations((items) =>
+        items.map((item) => {
+          if (item.id !== conversationId) return item;
+          if (item.messages.some((msg) => msg.messageId === removedMessage.messageId)) return item;
+          const nextMessages = [...item.messages];
+          nextMessages.splice(Math.min(removedIndex, nextMessages.length), 0, removedMessage);
+          return { ...item, messages: nextMessages };
+        }),
+      );
+      setToast(null);
+    });
+  };
+
+  const handleForwardSubmit = (targetConversationId: string, note: string) => {
+    if (!forwardingMessage) return;
+    const targetConv = conversations.find((item) => item.id === targetConversationId);
+    if (!targetConv || targetConv.blocked) {
+      setForwardingMessage(null);
+      return;
+    }
+    const baseTime = Date.now();
+    const newMessages: ChatMessage[] = [];
+    if (note) {
+      newMessages.push({
+        sender: currentUser,
+        messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${baseTime}-note-${Math.random().toString(36).slice(2)}`,
+        sentDate: new Date(baseTime).toISOString(),
+        text: note,
+        status: 'sent',
+      });
+    }
+    const forwardedMsg: ChatMessage = {
+      sender: currentUser,
+      messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${baseTime + 1}-fwd-${Math.random().toString(36).slice(2)}`,
+      sentDate: new Date(baseTime + 1).toISOString(),
+      text: forwardingMessage.text,
+      photo: forwardingMessage.photo,
+      voiceNote: forwardingMessage.voiceNote,
+      status: 'sent',
+      forwarded: true,
+    };
+    newMessages.push(forwardedMsg);
+    const targetName = getContactDisplayName(targetConv);
+
+    setConversations((items) =>
+      items.map((item) =>
+        item.id === targetConversationId
+          ? { ...item, messages: [...item.messages, ...newMessages] }
+          : item,
+      ),
+    );
+    setForwardingMessage(null);
+
+    const idsToUpdate = new Set(newMessages.map((msg) => msg.messageId));
+    timersRef.current.push(
+      window.setTimeout(() => {
+        setConversations((items) =>
+          items.map((conv) =>
+            conv.id === targetConversationId
+              ? {
+                  ...conv,
+                  messages: conv.messages.map((msg) =>
+                    idsToUpdate.has(msg.messageId) ? { ...msg, status: 'delivered' } : msg,
+                  ),
+                }
+              : conv,
+          ),
+        );
+      }, 600),
+      window.setTimeout(() => {
+        const latestConv = conversationsRef.current.find((c) => c.id === targetConversationId);
+        const receiptsOn = latestConv ? (latestConv.readReceipts ?? readReceiptsRef.current) : readReceiptsRef.current;
+        if (!receiptsOn) return;
+        setConversations((items) =>
+          items.map((conv) =>
+            conv.id === targetConversationId
+              ? {
+                  ...conv,
+                  messages: conv.messages.map((msg) =>
+                    idsToUpdate.has(msg.messageId) ? { ...msg, status: 'read' } : msg,
+                  ),
+                }
+              : conv,
+          ),
+        );
+      }, 1600),
+    );
+
+    showToast(`Forwarded to ${targetName}`, 'Open chat', () => {
+      selectConversation(targetConversationId);
+      setToast(null);
+    });
+  };
+
   const deliverMessage = (
     conversationId: string,
-    payload: { text: string; photo?: PhotoAttachment; voiceNote?: VoiceNoteAttachment },
+    payload: {
+      text: string;
+      photo?: PhotoAttachment;
+      voiceNote?: VoiceNoteAttachment;
+      replyTo?: ReplyReference;
+      forwarded?: boolean;
+    },
   ) => {
-    const targetConversation = conversations.find((item) => item.id === conversationId);
+    const targetConversation = conversationsRef.current.find((item) => item.id === conversationId);
     if (!targetConversation || targetConversation.blocked) return;
     const messageId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
@@ -777,6 +1120,8 @@ export function App() {
       text: payload.text,
       photo: payload.photo,
       voiceNote: payload.voiceNote,
+      replyTo: payload.replyTo,
+      forwarded: payload.forwarded,
       status: 'sent',
     };
     setConversations((items) => items.map((conversation) =>
@@ -803,7 +1148,9 @@ export function App() {
     timersRef.current.push(
       window.setTimeout(() => updateStatus('delivered'), 600),
       window.setTimeout(() => {
-        if (readReceiptsRef.current) {
+        const latestConv = conversationsRef.current.find((c) => c.id === conversationId);
+        const receiptsOn = latestConv ? (latestConv.readReceipts ?? readReceiptsRef.current) : readReceiptsRef.current;
+        if (receiptsOn) {
           updateStatus('read');
         }
       }, 1600),
@@ -988,9 +1335,12 @@ export function App() {
       return;
     }
 
+    const replyTo = activeReplyTarget ?? undefined;
     setDraft('');
     setPendingPhoto(null);
     setPendingVoiceNote(null);
+    setReplyTarget(null);
+    setUnreadMarker((prev) => (prev?.conversationId === conversationId ? null : prev));
     setPhotoTrayOpen(false);
     setSchedulePopoverOpen(false);
     stopPlayback();
@@ -999,6 +1349,7 @@ export function App() {
       text,
       photo: photo ?? undefined,
       voiceNote: voiceNote ?? undefined,
+      replyTo,
     });
   };
 
@@ -1025,7 +1376,15 @@ export function App() {
     setScheduleError(null);
     setSchedulePopoverOpen(false);
     setDraft('');
+    setReplyTarget(null);
+    setEditingMessage(null);
+    setForwardingMessage(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
+    setActiveSearchMatchIdx(0);
+    setUnreadMarker(null);
     setOpenPickerId(null);
+    setOpenMessageMenuId(null);
     setPhotoTrayOpen(false);
     setHeaderMenuOpen(false);
     setWallpaperMenuOpen(false);
@@ -1107,6 +1466,8 @@ export function App() {
     setConversationFilter('all');
     setQuery('');
     setMobileChatOpen(false);
+    setConfirmAction(null);
+    showToast('Demo data restored');
   };
 
   const clearAllHistory = () => {
@@ -1117,21 +1478,38 @@ export function App() {
     setConversationFilter('all');
     setQuery('');
     setMobileChatOpen(false);
+    setConfirmAction(null);
+    showToast('All conversation history cleared');
   };
 
-  const createConversation = () => {
-    const name = window.prompt('Contact name');
-    const cleanName = name?.trim();
-    if (!cleanName) return;
+  const openNewContactDialog = () => {
+    setSidebarMenuOpen(false);
+    setHeaderMenuOpen(false);
+    setNewContactDialogOpen(true);
+  };
+
+  const handleCreateConversation = (input: NewContactInput) => {
     const id = `contact-${Date.now()}`;
-    const next: Conversation = { id, contactName: cleanName, title: cleanName, blocked: false, messages: [] };
+    const next: Conversation = {
+      id,
+      contactName: input.contactName,
+      contactHandle: input.contactHandle,
+      contactEmail: input.contactEmail,
+      contactLocation: input.contactLocation,
+      contactBio: input.contactBio,
+      title: input.contactName,
+      blocked: false,
+      messages: [],
+    };
     setConversations((items) => [next, ...items]);
     setSelectedContactId(id);
+    setNewContactDialogOpen(false);
     if (!contactsDialogOpen) {
       setActiveId(id);
       setMobileChatOpen(true);
     }
     setQuery('');
+    showToast(`Started chat with ${input.contactName}`);
   };
 
   return (
@@ -1175,7 +1553,10 @@ export function App() {
                   type="button"
                   role="menuitem"
                   className="header-menu-item"
-                  onClick={resetDemoData}
+                  onClick={() => {
+                    setSidebarMenuOpen(false);
+                    setConfirmAction({ kind: 'reset-demo' });
+                  }}
                 >
                   <Icon name="rotateCcw" size={14} />
                   <span>Reset demo data</span>
@@ -1184,7 +1565,10 @@ export function App() {
                   type="button"
                   role="menuitem"
                   className="header-menu-item header-menu-item-danger"
-                  onClick={clearAllHistory}
+                  onClick={() => {
+                    setSidebarMenuOpen(false);
+                    setConfirmAction({ kind: 'clear-all' });
+                  }}
                   disabled={conversations.length === 0}
                 >
                   <Icon name="trash" size={14} />
@@ -1195,7 +1579,7 @@ export function App() {
           </div>
         </div>
 
-        <button className="new-message-button" onClick={createConversation}><Icon name="plus" size={17} /> New message</button>
+        <button className="new-message-button" onClick={openNewContactDialog}><Icon name="plus" size={17} /> New message</button>
 
         <div className="sidebar-section-heading">
           <span>MESSAGES</span>
@@ -1245,6 +1629,11 @@ export function App() {
                           <Icon name="pin" size={11} />
                         </span>
                       )}
+                      {conversation.muted && (
+                        <span className="conversation-muted-icon" title="Muted" aria-label="Muted">
+                          <Icon name="bellOff" size={11} />
+                        </span>
+                      )}
                       {conversation.blocked && (
                         <span className="conversation-blocked-icon" title="Blocked user" aria-label="Blocked user">
                           <Icon name="ban" size={11} />
@@ -1266,7 +1655,10 @@ export function App() {
                             : (lastMessage?.text || 'Start a conversation')}
                     </span>
                     {unreadCount > 0 && (
-                      <span className="conversation-unread-badge" aria-label={`${unreadCount} unread`}>
+                      <span
+                        className={`conversation-unread-badge ${conversation.muted ? 'conversation-unread-badge-muted' : ''}`}
+                        aria-label={`${unreadCount} unread${conversation.muted ? ' (muted)' : ''}`}
+                      >
                         {unreadCount}
                       </span>
                     )}
@@ -1318,17 +1710,39 @@ export function App() {
                         ? 'Blocked user'
                         : isActiveContactTyping
                           ? 'Typing...'
-                          : activeConversation.archived
-                            ? 'Archived conversation'
-                            : activeProfile?.hasNickname
-                              ? `${activeProfile.originalName} · Conversation`
-                              : 'Conversation'}
+                          : activeConversation.muted
+                            ? 'Muted · Conversation'
+                            : activeConversation.archived
+                              ? 'Archived conversation'
+                              : activeProfile?.hasNickname
+                                ? `${activeProfile.originalName} · Conversation`
+                                : 'Conversation'}
                     </span>
                   </p>
                 </div>
               </button>
               <div className="chat-header-actions" data-header-menu-scope>
                 <span className="local-badge">LOCAL CHAT</span>
+                <button
+                  type="button"
+                  className={`icon-button ${chatSearchOpen ? 'attach-button-active' : ''}`}
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setWallpaperMenuOpen(false);
+                    setChatSearchOpen((open) => {
+                      if (open) {
+                        setChatSearchQuery('');
+                        setActiveSearchMatchIdx(0);
+                      }
+                      return !open;
+                    });
+                  }}
+                  aria-label="Search in conversation"
+                  aria-expanded={chatSearchOpen}
+                  title="Search in conversation"
+                >
+                  <Icon name="search" size={17} />
+                </button>
                 <div className="wallpaper-scope" data-wallpaper-scope>
                   <button
                     type="button"
@@ -1464,6 +1878,27 @@ export function App() {
                       type="button"
                       role="menuitem"
                       className="header-menu-item"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setChatSearchOpen(true);
+                      }}
+                    >
+                      <Icon name="search" size={14} />
+                      <span>Search in chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
+                      onClick={() => toggleConversationMute(activeConversation.id)}
+                    >
+                      <Icon name={activeConversation.muted ? 'bell' : 'bellOff'} size={14} />
+                      <span>{activeConversation.muted ? 'Unmute notifications' : 'Mute notifications'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item"
                       onClick={() => toggleConversationArchive(activeConversation.id)}
                     >
                       <Icon name="archive" size={14} />
@@ -1472,15 +1907,15 @@ export function App() {
                     <button
                       type="button"
                       role="menuitemcheckbox"
-                      aria-checked={readReceiptsEnabled}
+                      aria-checked={activeReadReceiptsEnabled}
                       className="header-menu-item header-menu-toggle"
-                      onClick={() => setReadReceiptsEnabled((enabled) => !enabled)}
+                      onClick={() => toggleConversationReadReceipts(activeConversation.id)}
                     >
                       <span className="header-menu-item-label">
                         <Icon name="checkDouble" size={14} />
                         <span>Read receipts</span>
                       </span>
-                      <span className={`menu-switch ${readReceiptsEnabled ? 'menu-switch-on' : ''}`} aria-hidden="true">
+                      <span className={`menu-switch ${activeReadReceiptsEnabled ? 'menu-switch-on' : ''}`} aria-hidden="true">
                         <span className="menu-switch-thumb" />
                       </span>
                     </button>
@@ -1532,10 +1967,95 @@ export function App() {
                       <Icon name={activeConversation.blocked ? 'check' : 'ban'} size={14} />
                       <span>{activeConversation.blocked ? 'Unblock user' : 'Block user'}</span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="header-menu-item header-menu-item-danger"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setConfirmAction({
+                          kind: 'delete-chat',
+                          conversationId: activeConversation.id,
+                          contactName: activeDisplayName,
+                        });
+                      }}
+                    >
+                      <Icon name="trash" size={14} />
+                      <span>Delete chat</span>
+                    </button>
                   </div>
                 )}
               </div>
             </header>
+
+            {chatSearchOpen && (
+              <div className="chat-search-bar" role="search" aria-label="Search messages in conversation">
+                <Icon name="search" size={15} />
+                <input
+                  ref={chatSearchInputRef}
+                  type="text"
+                  value={chatSearchQuery}
+                  onChange={(event) => {
+                    setChatSearchQuery(event.target.value);
+                    setActiveSearchMatchIdx(0);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      navigateSearchMatch(event.shiftKey ? -1 : 1);
+                    } else if (event.key === 'Escape') {
+                      setChatSearchOpen(false);
+                      setChatSearchQuery('');
+                      setActiveSearchMatchIdx(0);
+                    }
+                  }}
+                  placeholder={`Search in chat with ${activeDisplayName}...`}
+                  aria-label="Search in conversation"
+                />
+                {chatSearchQuery.trim() && (
+                  <span className="chat-search-count tabular-nums" aria-live="polite">
+                    {chatSearchMatches.length > 0
+                      ? `${safeSearchMatchIdx + 1} of ${chatSearchMatches.length}`
+                      : 'No matches'}
+                  </span>
+                )}
+                <div className="chat-search-nav">
+                  <button
+                    type="button"
+                    className="icon-button chat-search-btn"
+                    onClick={() => navigateSearchMatch(-1)}
+                    disabled={chatSearchMatches.length === 0}
+                    aria-label="Previous match"
+                    title="Previous match"
+                  >
+                    <Icon name="chevronUp" size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button chat-search-btn"
+                    onClick={() => navigateSearchMatch(1)}
+                    disabled={chatSearchMatches.length === 0}
+                    aria-label="Next match"
+                    title="Next match"
+                  >
+                    <Icon name="chevronDown" size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button chat-search-btn"
+                    onClick={() => {
+                      setChatSearchOpen(false);
+                      setChatSearchQuery('');
+                      setActiveSearchMatchIdx(0);
+                    }}
+                    aria-label="Close in-chat search"
+                    title="Close search"
+                  >
+                    <Icon name="close" size={15} />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {pinnedMessages.length > 0 && featuredPinnedMessage && (
               <div className="pinned-bar" role="region" aria-label="Pinned messages">
@@ -1654,140 +2174,305 @@ export function App() {
                   {activeConversation.messages.map((message, index) => {
                     const outgoing = message.sender.senderId === currentUser.senderId;
                     const previous = activeConversation.messages[index - 1];
-                    const showSender = !previous || previous.sender.senderId !== message.sender.senderId;
+                    const currentDayKey = getCalendarDayKey(message.sentDate);
+                    const previousDayKey = previous ? getCalendarDayKey(previous.sentDate) : '';
+                    const showDateDivider = Boolean(currentDayKey && currentDayKey !== previousDayKey);
+                    const showUnreadDivider = activeUnreadMarkerId === message.messageId;
+                    const showSender = !previous || previous.sender.senderId !== message.sender.senderId || showDateDivider || showUnreadDivider;
                     const pickerOpen = openPickerId === message.messageId;
+                    const menuOpen = openMessageMenuId === message.messageId;
+                    const isEditing = editingMessage?.messageId === message.messageId;
                     const isPinned = Boolean(message.pinned);
                     const isHighlighted = highlightedMessageId === message.messageId;
+                    const isActiveSearchMatch = chatSearchOpen && activeSearchMatchId === message.messageId;
                     const reactionEntries = Object.entries(message.reactions ?? {}).filter(
                       ([, users]) => users.length > 0,
                     );
+                    const highlightedTextSegments = chatSearchOpen && chatSearchQuery.trim()
+                      ? splitTextBySearch(message.text, chatSearchQuery)
+                      : null;
                     return (
-                      <div
-                        key={message.messageId}
-                        ref={(el) => {
-                          if (el) {
-                            messageRefs.current[message.messageId] = el;
-                          } else {
-                            delete messageRefs.current[message.messageId];
-                          }
-                        }}
-                        className={`message-row ${outgoing ? 'message-outgoing' : 'message-incoming'} ${isHighlighted ? 'message-row-highlighted' : ''}`}
-                      >
-                        {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={activeDisplayName} />}</div>}
-                        <div className="message-content">
-                          <div className="message-bubble-row" data-reaction-scope>
-                            <div className={`message-bubble ${outgoing ? 'bubble-outgoing' : 'bubble-incoming'} ${message.photo ? 'message-bubble-with-photo' : ''} ${message.voiceNote ? 'message-bubble-with-voice' : ''}`}>
-                              {message.photo && (
-                                <button
-                                  type="button"
-                                  className="message-photo-button"
-                                  onClick={() => setLightboxPhoto(message.photo!)}
-                                  aria-label={`View photo: ${message.photo.alt}`}
-                                >
-                                  <PhotoImage photo={message.photo} className="message-photo" />
-                                </button>
+                      <div key={message.messageId} className="message-group-item">
+                        {showDateDivider && (
+                          <div className="date-divider" role="separator" aria-label={formatDateDivider(message.sentDate)}>
+                            <span>{formatDateDivider(message.sentDate)}</span>
+                          </div>
+                        )}
+                        {showUnreadDivider && (
+                          <div className="unread-divider" role="separator" aria-label="Unread messages">
+                            <span>Unread messages</span>
+                          </div>
+                        )}
+                        <div
+                          ref={(el) => {
+                            if (el) {
+                              messageRefs.current[message.messageId] = el;
+                            } else {
+                              delete messageRefs.current[message.messageId];
+                            }
+                          }}
+                          className={`message-row ${outgoing ? 'message-outgoing' : 'message-incoming'} ${isHighlighted ? 'message-row-highlighted' : ''}`}
+                        >
+                          {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={activeDisplayName} />}</div>}
+                          <div className="message-content">
+                            <div className="message-bubble-row" data-reaction-scope data-message-menu-scope>
+                              <div className={`message-bubble ${outgoing ? 'bubble-outgoing' : 'bubble-incoming'} ${message.photo ? 'message-bubble-with-photo' : ''} ${message.voiceNote ? 'message-bubble-with-voice' : ''} ${isEditing ? 'message-bubble-editing' : ''}`}>
+                                {message.forwarded && (
+                                  <span className="message-forwarded-label">
+                                    <Icon name="forward" size={11} />
+                                    <span>Forwarded</span>
+                                  </span>
+                                )}
+                                {message.replyTo && (
+                                  <button
+                                    type="button"
+                                    className="message-reply-quote"
+                                    onClick={() => jumpToMessage(message.replyTo!.messageId, true)}
+                                    title="Jump to original message"
+                                  >
+                                    <span className="message-reply-author">{message.replyTo.senderName}</span>
+                                    <span className="message-reply-text">{getReplySummary(message.replyTo)}</span>
+                                  </button>
+                                )}
+                                {message.photo && (
+                                  <button
+                                    type="button"
+                                    className="message-photo-button"
+                                    onClick={() => setLightboxPhoto(message.photo!)}
+                                    aria-label={`View photo: ${message.photo.alt}`}
+                                  >
+                                    <PhotoImage photo={message.photo} className="message-photo" />
+                                  </button>
+                                )}
+                                {message.voiceNote && (
+                                  <VoiceNotePlayer
+                                    voiceNote={message.voiceNote}
+                                    isPlaying={playingVoiceId === message.messageId}
+                                    progress={playingVoiceId === message.messageId ? voiceProgress : 0}
+                                    onToggle={() => toggleVoicePlayback(message.messageId, message.voiceNote!.durationSec)}
+                                    playbackSpeed={playbackSpeed}
+                                    onCycleSpeed={cyclePlaybackSpeed}
+                                    variant={outgoing ? 'outgoing' : 'incoming'}
+                                  />
+                                )}
+                                {isEditing && editingMessage ? (
+                                  <div className="message-edit-box">
+                                    <textarea
+                                      ref={editInputRef}
+                                      rows={2}
+                                      className="message-edit-textarea"
+                                      value={editingMessage.text}
+                                      onChange={(event) =>
+                                        setEditingMessage({ messageId: message.messageId, text: event.target.value })
+                                      }
+                                      onKeyDown={(event) => {
+                                        if (event.key === 'Enter' && !event.shiftKey) {
+                                          event.preventDefault();
+                                          saveEditedMessage();
+                                        } else if (event.key === 'Escape') {
+                                          event.preventDefault();
+                                          setEditingMessage(null);
+                                        }
+                                      }}
+                                      aria-label="Edit message"
+                                    />
+                                    <div className="message-edit-actions">
+                                      <button
+                                        type="button"
+                                        className="message-edit-btn"
+                                        onClick={() => setEditingMessage(null)}
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="message-edit-btn message-edit-save"
+                                        onClick={saveEditedMessage}
+                                        disabled={!editingMessage.text.trim()}
+                                      >
+                                        Save
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  message.text && (
+                                    <span className={message.photo || message.voiceNote ? 'message-photo-caption' : undefined}>
+                                      {highlightedTextSegments
+                                        ? highlightedTextSegments.map((segment, segIdx) =>
+                                            segment.match ? (
+                                              <mark
+                                                key={segIdx}
+                                                className={`search-highlight ${isActiveSearchMatch ? 'search-highlight-active' : ''}`}
+                                              >
+                                                {segment.text}
+                                              </mark>
+                                            ) : (
+                                              <span key={segIdx}>{segment.text}</span>
+                                            ),
+                                          )
+                                        : message.text}
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                              {!isEditing && (
+                                <div className={`message-actions ${pickerOpen || menuOpen ? 'message-actions-visible' : ''}`}>
+                                  <button
+                                    type="button"
+                                    className={`react-trigger ${pickerOpen ? 'react-trigger-active' : ''}`}
+                                    onClick={() => {
+                                      setOpenMessageMenuId(null);
+                                      setOpenPickerId(pickerOpen ? null : message.messageId);
+                                    }}
+                                    aria-label="Add reaction"
+                                    aria-expanded={pickerOpen}
+                                    title="Add reaction"
+                                  >
+                                    <Icon name="smile" size={15} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`react-trigger ${menuOpen ? 'react-trigger-active' : ''}`}
+                                    onClick={() => {
+                                      setOpenPickerId(null);
+                                      setOpenMessageMenuId(menuOpen ? null : message.messageId);
+                                    }}
+                                    aria-label="Message actions"
+                                    aria-expanded={menuOpen}
+                                    title="More actions"
+                                  >
+                                    <Icon name="more" size={15} />
+                                  </button>
+                                </div>
                               )}
-                              {message.voiceNote && (
-                                <VoiceNotePlayer
-                                  voiceNote={message.voiceNote}
-                                  isPlaying={playingVoiceId === message.messageId}
-                                  progress={playingVoiceId === message.messageId ? voiceProgress : 0}
-                                  onToggle={() => toggleVoicePlayback(message.messageId, message.voiceNote!.durationSec)}
-                                  playbackSpeed={playbackSpeed}
-                                  onCycleSpeed={cyclePlaybackSpeed}
-                                  variant={outgoing ? 'outgoing' : 'incoming'}
-                                />
+                              {pickerOpen && (
+                                <div className="reaction-picker" role="toolbar" aria-label="Emoji reactions">
+                                  {REACTION_EMOJIS.map((emoji) => {
+                                    const active = (message.reactions?.[emoji] ?? []).includes(currentUser.senderId);
+                                    return (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        className={`reaction-option ${active ? 'reaction-option-active' : ''}`}
+                                        onClick={() => toggleReaction(message.messageId, emoji)}
+                                        aria-label={`React with ${emoji}`}
+                                        aria-pressed={active}
+                                      >
+                                        {emoji}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               )}
-                              {message.text && (
-                                <span className={message.photo || message.voiceNote ? 'message-photo-caption' : undefined}>
-                                  {message.text}
-                                </span>
+                              {menuOpen && (
+                                <div className="message-action-menu" role="menu" aria-label="Message actions">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="header-menu-item"
+                                    onClick={() => startReply(message)}
+                                  >
+                                    <Icon name="reply" size={14} />
+                                    <span>Reply</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="header-menu-item"
+                                    onClick={() => {
+                                      setOpenMessageMenuId(null);
+                                      setForwardingMessage(message);
+                                    }}
+                                  >
+                                    <Icon name="forward" size={14} />
+                                    <span>Forward</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="header-menu-item"
+                                    onClick={() => {
+                                      toggleMessagePin(message.messageId);
+                                      setOpenMessageMenuId(null);
+                                    }}
+                                  >
+                                    <Icon name="pin" size={14} />
+                                    <span>{isPinned ? 'Unpin' : 'Pin'}</span>
+                                  </button>
+                                  {outgoing && message.text && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      className="header-menu-item"
+                                      onClick={() => startEditMessage(message)}
+                                    >
+                                      <Icon name="edit" size={14} />
+                                      <span>Edit</span>
+                                    </button>
+                                  )}
+                                  {outgoing && (
+                                    <>
+                                      <div className="header-menu-divider" role="separator" />
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        className="header-menu-item header-menu-item-danger"
+                                        onClick={() => deleteMessage(message.messageId)}
+                                      >
+                                        <Icon name="trash" size={14} />
+                                        <span>Delete</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
                               )}
                             </div>
-                            <div className={`message-actions ${pickerOpen || isPinned ? 'message-actions-visible' : ''}`}>
-                              <button
-                                type="button"
-                                className={`react-trigger ${pickerOpen ? 'react-trigger-active' : ''}`}
-                                onClick={() => setOpenPickerId(pickerOpen ? null : message.messageId)}
-                                aria-label="Add reaction"
-                                aria-expanded={pickerOpen}
-                                title="Add reaction"
-                              >
-                                <Icon name="smile" size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                className={`react-trigger ${isPinned ? 'react-trigger-active' : ''}`}
-                                onClick={() => toggleMessagePin(message.messageId)}
-                                aria-label={isPinned ? 'Unpin message' : 'Pin message'}
-                                aria-pressed={isPinned}
-                                title={isPinned ? 'Unpin message' : 'Pin message'}
-                              >
-                                <Icon name="pin" size={14} />
-                              </button>
-                            </div>
-                            {pickerOpen && (
-                              <div className="reaction-picker" role="toolbar" aria-label="Emoji reactions">
-                                {REACTION_EMOJIS.map((emoji) => {
-                                  const active = (message.reactions?.[emoji] ?? []).includes(currentUser.senderId);
+                            {reactionEntries.length > 0 && (
+                              <div className="reaction-list">
+                                {reactionEntries.map(([emoji, users]) => {
+                                  const reactedByMe = users.includes(currentUser.senderId);
                                   return (
                                     <button
                                       key={emoji}
                                       type="button"
-                                      className={`reaction-option ${active ? 'reaction-option-active' : ''}`}
+                                      className={`reaction-chip ${reactedByMe ? 'reaction-chip-active' : ''}`}
                                       onClick={() => toggleReaction(message.messageId, emoji)}
-                                      aria-label={`React with ${emoji}`}
-                                      aria-pressed={active}
+                                      aria-pressed={reactedByMe}
+                                      aria-label={`Toggle ${emoji} reaction (${users.length})`}
                                     >
-                                      {emoji}
+                                      <span aria-hidden="true">{emoji}</span>
+                                      <span className="reaction-count">{users.length}</span>
                                     </button>
                                   );
                                 })}
                               </div>
                             )}
-                          </div>
-                          {reactionEntries.length > 0 && (
-                            <div className="reaction-list">
-                              {reactionEntries.map(([emoji, users]) => {
-                                const reactedByMe = users.includes(currentUser.senderId);
-                                return (
-                                  <button
-                                    key={emoji}
-                                    type="button"
-                                    className={`reaction-chip ${reactedByMe ? 'reaction-chip-active' : ''}`}
-                                    onClick={() => toggleReaction(message.messageId, emoji)}
-                                    aria-pressed={reactedByMe}
-                                    aria-label={`Toggle ${emoji} reaction (${users.length})`}
-                                  >
-                                    <span aria-hidden="true">{emoji}</span>
-                                    <span className="reaction-count">{users.length}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                          <div className="message-meta">
-                            {isPinned && (
-                              <span className="message-pinned-label" aria-label="Pinned message">
-                                <Icon name="pin" size={10} />
-                                <span>Pinned</span>
-                              </span>
-                            )}
-                            <time className="message-time">{formatTime(message.sentDate)}</time>
-                            {outgoing && (() => {
-                              const rawStatus: MessageStatus = message.status ?? 'read';
-                              const status: MessageStatus = !readReceiptsEnabled && rawStatus === 'read' ? 'delivered' : rawStatus;
-                              const statusLabel = status === 'sent' ? 'Sent' : status === 'delivered' ? 'Delivered' : 'Read';
-                              return (
-                                <span
-                                  className={`message-status ${status === 'read' ? 'message-status-read' : ''}`}
-                                  aria-label={`Message ${statusLabel.toLowerCase()}`}
-                                >
-                                  <Icon name={status === 'sent' ? 'check' : 'checkDouble'} size={12} />
-                                  <span>{statusLabel}</span>
+                            <div className="message-meta">
+                              {isPinned && (
+                                <span className="message-pinned-label" aria-label="Pinned message">
+                                  <Icon name="pin" size={10} />
+                                  <span>Pinned</span>
                                 </span>
-                              );
-                            })()}
+                              )}
+                              {message.editedAt && (
+                                <span className="message-edited-label" aria-label="Message edited">Edited</span>
+                              )}
+                              <time className="message-time">{formatTime(message.sentDate)}</time>
+                              {outgoing && (() => {
+                                const rawStatus: MessageStatus = message.status ?? 'read';
+                                const status: MessageStatus = !activeReadReceiptsEnabled && rawStatus === 'read' ? 'delivered' : rawStatus;
+                                const statusLabel = status === 'sent' ? 'Sent' : status === 'delivered' ? 'Delivered' : 'Read';
+                                return (
+                                  <span
+                                    className={`message-status ${status === 'read' ? 'message-status-read' : ''}`}
+                                    aria-label={`Message ${statusLabel.toLowerCase()}`}
+                                  >
+                                    <Icon name={status === 'sent' ? 'check' : 'checkDouble'} size={12} />
+                                    <span>{statusLabel}</span>
+                                  </span>
+                                );
+                              })()}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -2000,6 +2685,26 @@ export function App() {
                 tabIndex={-1}
               />
               <div className="composer-box">
+                {activeReplyTarget && (
+                  <div className="composer-reply-bar" role="status" aria-label="Replying to message">
+                    <span className="composer-reply-icon">
+                      <Icon name="reply" size={13} />
+                    </span>
+                    <div className="composer-reply-copy">
+                      <span className="composer-reply-author">Replying to {activeReplyTarget.senderName}</span>
+                      <span className="composer-reply-text">{getReplySummary(activeReplyTarget)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-button composer-reply-close"
+                      onClick={() => setReplyTarget(null)}
+                      aria-label="Cancel reply"
+                      title="Cancel reply"
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                )}
                 {scheduledFor && (
                   <div className="staged-schedule-row">
                     <div className="staged-schedule-chip">
@@ -2172,7 +2877,7 @@ export function App() {
             </div>
           </>
         ) : (
-          <div className="welcome-state"><div className="welcome-icon"><Icon name="message" size={30} /></div><h1>Your conversations, in one place.</h1><p>Select a conversation to pick up where you left off, or start a new one.</p><button className="new-message-button" onClick={createConversation}><Icon name="plus" size={17} /> New message</button></div>
+          <div className="welcome-state"><div className="welcome-icon"><Icon name="message" size={30} /></div><h1>Your conversations, in one place.</h1><p>Select a conversation to pick up where you left off, or start a new one.</p><button className="new-message-button" onClick={openNewContactDialog}><Icon name="plus" size={17} /> New message</button></div>
         )}
       </main>
 
@@ -2186,8 +2891,77 @@ export function App() {
         onUpdatePrivateNotes={updateContactNotes}
         onToggleBlock={toggleContactBlock}
         onOpenChat={openChatFromContacts}
-        onCreateContact={createConversation}
+        onCreateContact={openNewContactDialog}
       />
+
+      <NewContactDialog
+        isOpen={newContactDialogOpen}
+        onClose={() => setNewContactDialogOpen(false)}
+        onCreate={handleCreateConversation}
+      />
+
+      <ForwardMessageDialog
+        message={forwardingMessage}
+        sourceConversationId={activeId}
+        conversations={conversations}
+        onClose={() => setForwardingMessage(null)}
+        onForward={handleForwardSubmit}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmAction)}
+        title={
+          confirmAction?.kind === 'clear-all'
+            ? 'Clear all conversation history?'
+            : confirmAction?.kind === 'delete-chat'
+              ? `Delete chat with ${confirmAction.contactName ?? 'this contact'}?`
+              : 'Reset demo data?'
+        }
+        description={
+          confirmAction?.kind === 'clear-all'
+            ? 'This permanently removes all conversations, messages, and scheduled messages stored in this browser.'
+            : confirmAction?.kind === 'delete-chat'
+              ? 'This permanently deletes this conversation, its message history, and any scheduled messages in it.'
+              : 'This replaces your current conversations and scheduled messages with the original demo workspace.'
+        }
+        confirmLabel={
+          confirmAction?.kind === 'clear-all'
+            ? 'Clear all history'
+            : confirmAction?.kind === 'delete-chat'
+              ? 'Delete chat'
+              : 'Reset demo data'
+        }
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (!confirmAction) return;
+          if (confirmAction.kind === 'clear-all') {
+            clearAllHistory();
+          } else if (confirmAction.kind === 'delete-chat' && confirmAction.conversationId) {
+            deleteConversation(confirmAction.conversationId);
+          } else if (confirmAction.kind === 'reset-demo') {
+            resetDemoData();
+          }
+        }}
+      />
+
+      {toast && (
+        <div key={toast.id} className="app-toast" role="status" aria-live="polite">
+          <span>{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button type="button" className="app-toast-action" onClick={toast.onAction}>
+              {toast.actionLabel}
+            </button>
+          )}
+          <button
+            type="button"
+            className="app-toast-close"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+          >
+            <Icon name="close" size={13} />
+          </button>
+        </div>
+      )}
 
       {lightboxPhoto && (
         <div
