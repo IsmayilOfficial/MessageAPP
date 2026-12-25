@@ -63,14 +63,17 @@ export function buildConversationTextExport(
 
   const messageBlocks = conversation.messages.map((message) => {
     const isOutgoing = message.sender.senderId === selfSenderId;
-    const senderLabel = isOutgoing ? `${selfDisplayName} (You)` : profile.displayName;
+    const senderLabel = isOutgoing
+      ? `${selfDisplayName} (You)`
+      : (conversation.isGroup ? message.sender.displayName : profile.displayName);
     const timestamp = formatExportTimestamp(message.sentDate);
     const statusSuffix = isOutgoing && message.status ? ` [${message.status}]` : '';
     const pinnedSuffix = message.pinned ? ' [Pinned]' : '';
+    const starredSuffix = message.starred ? ' [Starred]' : '';
     const forwardedSuffix = message.forwarded ? ' [Forwarded]' : '';
     const editedSuffix = message.editedAt ? ' [Edited]' : '';
     const lines: string[] = [
-      `[${timestamp}] ${senderLabel}${statusSuffix}${pinnedSuffix}${forwardedSuffix}${editedSuffix}:`,
+      `[${timestamp}] ${senderLabel}${statusSuffix}${pinnedSuffix}${starredSuffix}${forwardedSuffix}${editedSuffix}:`,
     ];
 
     if (message.replyTo) {
@@ -82,8 +85,17 @@ export function buildConversationTextExport(
     if (message.photo) {
       lines.push(`  [Photo attachment: ${message.photo.alt}]`);
     }
+    if (message.file) {
+      lines.push(`  [File attachment: ${message.file.name} (${message.file.mimeType})]`);
+    }
     if (message.voiceNote) {
       lines.push(`  [Voice note: ${formatDurationLabel(message.voiceNote.durationSec)}]`);
+    }
+    if (message.poll) {
+      lines.push(`  [Poll: ${message.poll.question}]`);
+      message.poll.options.forEach((opt) => {
+        lines.push(`    - ${opt.label} (${opt.voterIds.length} votes)`);
+      });
     }
     const reactionEntries = Object.entries(message.reactions ?? {}).filter(
       ([, users]) => users.length > 0,
@@ -126,6 +138,8 @@ export function buildConversationJsonExport(
       readReceipts: conversation.readReceipts ?? null,
       wallpaper: conversation.wallpaper ?? null,
       unreadCount: conversation.unreadCount ?? 0,
+      isGroup: Boolean(conversation.isGroup),
+      members: conversation.members ?? undefined,
     },
     messageCount: conversation.messages.length,
     messages: conversation.messages.map((message) => {
@@ -135,15 +149,20 @@ export function buildConversationJsonExport(
         sentDate: message.sentDate,
         direction: isOutgoing ? 'outgoing' : 'incoming',
         senderId: message.sender.senderId,
-        senderName: isOutgoing ? selfDisplayName : profile.displayName,
+        senderName: isOutgoing
+          ? selfDisplayName
+          : (conversation.isGroup ? message.sender.displayName : profile.displayName),
         text: message.text,
         status: isOutgoing ? (message.status ?? 'read') : undefined,
         pinned: Boolean(message.pinned),
+        starred: Boolean(message.starred),
         forwarded: Boolean(message.forwarded),
         editedAt: message.editedAt ?? undefined,
         replyTo: message.replyTo ?? undefined,
         photo: message.photo ?? undefined,
+        file: message.file ?? undefined,
         voiceNote: message.voiceNote ?? undefined,
+        poll: message.poll ?? undefined,
         reactions: message.reactions ?? undefined,
       };
     }),

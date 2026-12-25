@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Conversation } from '../types/messages.ts';
+import {
+  buildConversationJsonExport,
+  buildConversationTextExport,
+  parseFullBackupJson,
+} from './exportConversation.ts';
+
+const sampleConversation: Conversation = {
+  id: 'weekend-crew',
+  contactName: 'Weekend Crew',
+  title: 'Weekend Crew',
+  isGroup: true,
+  members: [
+    { senderId: 'self', displayName: 'Alex Morgan', role: 'admin' },
+    { senderId: 'maya', displayName: 'Maya Lin', role: 'member' },
+  ],
+  messages: [
+    {
+      sender: { senderId: 'maya', displayName: 'Maya Lin' },
+      messageId: 'm1',
+      sentDate: '2026-05-01T10:00:00.000Z',
+      text: 'Attached the checklist',
+      starred: true,
+      file: {
+        id: 'file-1',
+        name: 'checklist.md',
+        size: 120,
+        mimeType: 'text/markdown',
+        url: 'data:text/markdown,hi',
+      },
+    },
+    {
+      sender: { senderId: 'self', displayName: 'Alex Morgan' },
+      messageId: 'm2',
+      sentDate: '2026-05-01T10:02:00.000Z',
+      text: '',
+      status: 'read',
+      poll: {
+        id: 'p1',
+        question: 'Time?',
+        createdAt: '2026-05-01T10:02:00.000Z',
+        options: [
+          { id: 'o1', label: '10 AM', voterIds: ['self'] },
+          { id: 'o2', label: '11 AM', voterIds: [] },
+        ],
+      },
+    },
+  ],
+};
+
+test('conversation text and json exports include file attachments, polls, and group senders', () => {
+  const txt = buildConversationTextExport(sampleConversation, 'self', 'Alex Morgan');
+  assert.match(txt, /Maya Lin \[Starred\]/);
+  assert.match(txt, /\[File attachment: checklist\.md \(text\/markdown\)\]/);
+  assert.match(txt, /\[Poll: Time\?\]/);
+
+  const json = JSON.parse(buildConversationJsonExport(sampleConversation, 'self', 'Alex Morgan'));
+  assert.equal(json.conversation.isGroup, true);
+  assert.equal(json.messages[0].file.name, 'checklist.md');
+  assert.equal(json.messages[1].poll.question, 'Time?');
+});
+
+test('parseFullBackupJson validates malformed inputs and normalizes valid backups', () => {
+  const bad = parseFullBackupJson('{not json');
+  assert.equal(bad.ok, false);
+
+  const missing = parseFullBackupJson('{"conversations":"nope"}');
+  assert.equal(missing.ok, false);
+
+  const valid = parseFullBackupJson(
+    JSON.stringify({
+      conversations: [sampleConversation],
+      profile: { displayName: '  Sam  ', handle: '@sam', statusText: 'Online' },
+      settings: { theme: 'dark', wallpaper: 'meadow', readReceiptsEnabled: false },
+      drafts: { 'weekend-crew': 'draft text', empty: '   ' },
+    }),
+  );
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.data.profile.displayName, 'Sam');
+    assert.equal(valid.data.settings.theme, 'dark');
+    assert.equal(valid.data.settings.readReceiptsEnabled, false);
+    assert.deepEqual(valid.data.drafts, { 'weekend-crew': 'draft text' });
+  }
+});

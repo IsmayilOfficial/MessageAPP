@@ -36,6 +36,14 @@ export interface GroupMember {
   role?: 'admin' | 'member';
 }
 
+export interface FileAttachment {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  url: string;
+}
+
 export interface ReplyReference {
   messageId: string;
   senderId: string;
@@ -44,6 +52,7 @@ export interface ReplyReference {
   hasPhoto?: boolean;
   hasVoiceNote?: boolean;
   hasPoll?: boolean;
+  hasFile?: boolean;
 }
 
 export interface ChatMessage {
@@ -52,6 +61,7 @@ export interface ChatMessage {
   sentDate: string;
   text: string;
   photo?: PhotoAttachment;
+  file?: FileAttachment;
   voiceNote?: VoiceNoteAttachment;
   poll?: PollAttachment;
   reactions?: Record<string, string[]>;
@@ -70,6 +80,7 @@ export interface ScheduledMessage {
   scheduledFor: string;
   text: string;
   photo?: PhotoAttachment;
+  file?: FileAttachment;
   voiceNote?: VoiceNoteAttachment;
   createdAt: string;
 }

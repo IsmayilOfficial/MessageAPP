@@ -170,6 +170,13 @@ export const initialConversations: Conversation[] = [
         messageId: 'grp-2',
         sentDate: hourAgo,
         text: 'I dropped the directions snippet here too:\n```txt\nMeet at 10:30 AM\nTable under Alex\n```',
+        file: {
+          id: 'sample-brunch-notes',
+          name: 'saturday-brunch-notes.md',
+          size: 248,
+          mimeType: 'text/markdown',
+          url: `data:text/markdown;charset=utf-8,${encodeURIComponent('# Saturday Brunch Plan\n\n- Time: 10:30 AM\n- Location: Riverfront Bakery (patio tables)\n- Reservation: Alex Rivera (4 seats)\n\nBring your camera for the river walk afterward!')}`,
+        },
         starred: true,
       },
     ],
