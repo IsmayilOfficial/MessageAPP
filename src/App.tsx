@@ -9,9 +9,10 @@ import { ForwardMessageDialog } from './components/ForwardMessageDialog';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GroupChatDialog } from './components/GroupChatDialog';
 import { Icon } from './components/Icon';
-import { PhotoImage } from './components/MediaImage';
 import { MessageList } from './components/MessageList';
 import { NewContactDialog, NewContactInput } from './components/NewContactDialog';
+import { PasscodeLockScreen } from './components/PasscodeLockScreen';
+import { LightboxPhotoItem, PhotoLightbox } from './components/PhotoLightbox';
 import { PollCreatorModal } from './components/PollCreatorModal';
 import { OfflineBanner } from './components/PWAInstallBanner';
 import { QuickSwitcherModal } from './components/QuickSwitcherModal';
@@ -31,6 +32,7 @@ import {
   formatDisappearingShort,
 } from './data/productivity';
 import { ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
+import { useMediaUrl } from './hooks/useMediaUrl';
 import { useVoiceRecorderAndPlayer } from './hooks/useVoiceRecorderAndPlayer';
 import {
   ChatFolder,
@@ -42,6 +44,7 @@ import {
   GroupMember,
   MessageReminder,
   MessageTemplate,
+  PasscodeConfig,
   PhotoAttachment,
   PollAttachment,
   ReplyReference,
@@ -62,16 +65,22 @@ import {
 import { playMessageChime } from './utils/sound';
 import {
   ACCENT_KEY,
+  CUSTOM_WALLPAPER_KEY,
   DENSITY_KEY,
   DRAFTS_STORAGE_KEY,
   FOLDERS_STORAGE_KEY,
+  HIDE_PREVIEWS_KEY,
+  PASSCODE_KEY,
   PROFILE_STORAGE_KEY,
   READ_RECEIPTS_KEY,
   readAccent,
   readConversations,
+  readCustomWallpaperUrl,
   readDensity,
   readDrafts,
   readFolders,
+  readHidePreviews,
+  readPasscodeConfig,
   readProfile,
   readReadReceipts,
   readReminders,
@@ -169,6 +178,10 @@ export function App() {
   const [density, setDensity] = useState<MessageDensity>(readDensity);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(readSoundEnabled);
   const [wallpaper, setWallpaper] = useState<ChatWallpaperId>(readWallpaper);
+  const [customWallpaperUrl, setCustomWallpaperUrl] = useState<string | undefined>(readCustomWallpaperUrl);
+  const [hidePreviews, setHidePreviews] = useState<boolean>(readHidePreviews);
+  const [passcodeConfig, setPasscodeConfig] = useState<PasscodeConfig | null>(readPasscodeConfig);
+  const [isLocked, setIsLocked] = useState<boolean>(() => Boolean(readPasscodeConfig()));
   const [readReceiptsEnabled, setReadReceiptsEnabled] = useState<boolean>(readReadReceipts);
 
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
@@ -200,7 +213,7 @@ export function App() {
   const [photoTrayOpen, setPhotoTrayOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<PhotoAttachment | null>(null);
   const [pendingFile, setPendingFile] = useState<FileAttachment | null>(null);
-  const [lightboxPhoto, setLightboxPhoto] = useState<PhotoAttachment | null>(null);
+  const [lightboxState, setLightboxState] = useState<{ items: LightboxPhotoItem[]; index: number } | null>(null);
   const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
   const [schedulePopoverOpen, setSchedulePopoverOpen] = useState(false);
   const [scheduledFor, setScheduledFor] = useState<string | null>(null);
@@ -330,7 +343,71 @@ export function App() {
   }, [soundEnabled]);
 
   useEffect(() => {
+    try {
+      if (customWallpaperUrl) {
+        localStorage.setItem(CUSTOM_WALLPAPER_KEY, customWallpaperUrl);
+      } else {
+        localStorage.removeItem(CUSTOM_WALLPAPER_KEY);
+      }
+    } catch { /* Storage is optional. */ }
+  }, [customWallpaperUrl]);
+
+  useEffect(() => {
+    try { localStorage.setItem(HIDE_PREVIEWS_KEY, String(hidePreviews)); } catch { /* Storage is optional. */ }
+  }, [hidePreviews]);
+
+  useEffect(() => {
+    try {
+      if (passcodeConfig) {
+        localStorage.setItem(PASSCODE_KEY, JSON.stringify(passcodeConfig));
+      } else {
+        localStorage.removeItem(PASSCODE_KEY);
+      }
+    } catch { /* Storage is optional. */ }
+  }, [passcodeConfig]);
+
+  useEffect(() => {
+    if (!passcodeConfig || passcodeConfig.autoLockMinutes === 0 || isLocked) return;
+    let idleTimer: number | null = null;
+    const timeoutMs = passcodeConfig.autoLockMinutes * 60 * 1000;
+    const resetTimer = () => {
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => setIsLocked(true), timeoutMs);
+    };
+    resetTimer();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'mousemove', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [passcodeConfig, isLocked]);
+
+  const filteredConversationsRef = useRef<Conversation[]>([]);
+  const selectConversationRef = useRef<(id: string) => void>(() => {});
+
+  useEffect(() => {
     const handleGlobalShortcuts = (event: globalThis.KeyboardEvent) => {
+      if (isLocked) return;
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'l') {
+        if (passcodeConfig) {
+          event.preventDefault();
+          setIsLocked(true);
+        }
+        return;
+      }
+      if (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        const list = filteredConversationsRef.current;
+        if (list.length === 0) return;
+        event.preventDefault();
+        const currentIdx = list.findIndex((c) => c.id === activeIdRef.current);
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = currentIdx === -1
+          ? 0
+          : (currentIdx + step + list.length) % list.length;
+        selectConversationRef.current(list[nextIdx].id);
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setHeaderMenuOpen(false);
@@ -356,14 +433,14 @@ export function App() {
     };
     document.addEventListener('keydown', handleGlobalShortcuts);
     return () => document.removeEventListener('keydown', handleGlobalShortcuts);
-  }, [contactsDialogOpen, settingsOpen, quickSwitcherOpen, globalSearchOpen]);
+  }, [contactsDialogOpen, settingsOpen, quickSwitcherOpen, globalSearchOpen, isLocked, passcodeConfig]);
 
   const showToast = (message: string, actionLabel?: string, onAction?: () => void) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), message, actionLabel, onAction });
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, actionLabel ? 5000 : 2800);
+    }, actionLabel ? 6500 : 2800);
   };
 
   useEffect(() => {
@@ -373,7 +450,6 @@ export function App() {
       !photoTrayOpen &&
       !emojiPickerOpen &&
       !schedulePopoverOpen &&
-      !lightboxPhoto &&
       !headerMenuOpen &&
       !sidebarMenuOpen &&
       !contactsDialogOpen &&
@@ -403,7 +479,6 @@ export function App() {
         setHeaderMenuOpen(false);
         setWallpaperMenuOpen(false);
         setSidebarMenuOpen(false);
-        setLightboxPhoto(null);
         setContactsDialogOpen(false);
         setPinnedDrawerOpen(false);
       }
@@ -420,7 +495,6 @@ export function App() {
     photoTrayOpen,
     emojiPickerOpen,
     schedulePopoverOpen,
-    lightboxPhoto,
     headerMenuOpen,
     sidebarMenuOpen,
     contactsDialogOpen,
@@ -455,19 +529,50 @@ export function App() {
     ? (activeConversation.readReceipts ?? readReceiptsEnabled)
     : readReceiptsEnabled;
   const activeHasCustomWallpaper = Boolean(
-    activeConversation?.wallpaper && isValidWallpaperId(activeConversation.wallpaper),
+    activeConversation?.customWallpaperUrl ||
+      (activeConversation?.wallpaper && isValidWallpaperId(activeConversation.wallpaper)),
   );
   const activeWallpaper: ChatWallpaperId =
     activeConversation?.wallpaper && isValidWallpaperId(activeConversation.wallpaper)
       ? activeConversation.wallpaper
       : wallpaper;
+  const activeCustomWallpaperRaw = activeConversation?.customWallpaperUrl ?? customWallpaperUrl;
+  const resolvedCustomWallpaperUrl = useMediaUrl(activeCustomWallpaperRaw);
+  const activePhotoGallery = useMemo<LightboxPhotoItem[]>(() => {
+    if (!activeConversation) return [];
+    return activeConversation.messages
+      .filter((msg): msg is ChatMessage & { photo: PhotoAttachment } => Boolean(msg.photo))
+      .map((msg) => ({
+        messageId: msg.messageId,
+        photo: msg.photo,
+        senderName:
+          msg.sender.senderId === currentUser.senderId
+            ? `${userProfile.displayName} (You)`
+            : activeConversation.isGroup
+              ? msg.sender.displayName
+              : activeDisplayName,
+        sentDate: msg.sentDate,
+      }));
+  }, [activeConversation, activeDisplayName, userProfile.displayName]);
+
+  const openPhotoInLightbox = (photo: PhotoAttachment) => {
+    const idx = activePhotoGallery.findIndex((item) => item.photo.url === photo.url && item.photo.alt === photo.alt);
+    if (idx !== -1) {
+      setLightboxState({ items: activePhotoGallery, index: idx });
+      return;
+    }
+    setLightboxState({
+      items: [{ messageId: '', photo, senderName: activeDisplayName || 'Photo', sentDate: new Date().toISOString() }],
+      index: 0,
+    });
+  };
   const totalMessageCount = useMemo(
     () => conversations.reduce((sum, conv) => sum + conv.messages.length, 0),
     [conversations],
   );
   const referencedMediaRefs = useMemo(
-    () => collectReferencedMediaRefs(conversations, scheduledMessages, userProfile),
-    [conversations, scheduledMessages, userProfile],
+    () => collectReferencedMediaRefs(conversations, scheduledMessages, userProfile, customWallpaperUrl),
+    [conversations, scheduledMessages, userProfile, customWallpaperUrl],
   );
   const activeReplyTarget = replyTarget && replyTarget.conversationId === activeId ? replyTarget.ref : null;
   const activeUnreadMarkerId = unreadMarker && unreadMarker.conversationId === activeId
@@ -523,6 +628,7 @@ export function App() {
       );
     });
   }, [conversations, conversationFilter, activeFolderId, query]);
+  filteredConversationsRef.current = filteredConversations;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -582,6 +688,7 @@ export function App() {
       ),
     );
   };
+  selectConversationRef.current = selectConversation;
 
   const updateDraftText = (nextText: string) => {
     setDraft(nextText);
@@ -618,10 +725,25 @@ export function App() {
     setConversations((items) =>
       items.map((conversation) =>
         conversation.id === id
-          ? { ...conversation, wallpaper: nextWallpaper ?? undefined }
+          ? {
+              ...conversation,
+              wallpaper: nextWallpaper ?? undefined,
+              ...(nextWallpaper ? { customWallpaperUrl: undefined } : {}),
+            }
           : conversation,
       ),
     );
+  };
+
+  const setConversationCustomWallpaper = (id: string, url: string | null) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, customWallpaperUrl: url ?? undefined }
+          : conversation,
+      ),
+    );
+    showToast(url ? 'Custom wallpaper applied' : 'Custom wallpaper removed');
   };
 
   const copyMessageText = async (text: string) => {
@@ -704,16 +826,19 @@ export function App() {
         conversations,
         scheduledMessages,
         userProfile.avatarUrl,
+        customWallpaperUrl,
       );
       downloadFullBackup({
         profile: { ...userProfile, avatarUrl: hydrated.profileAvatarUrl },
         settings: {
           theme,
           wallpaper,
+          ...(hydrated.customWallpaperUrl ? { customWallpaperUrl: hydrated.customWallpaperUrl } : {}),
           readReceiptsEnabled,
           accent,
           density,
           soundEnabled,
+          hidePreviews,
         },
         conversations: hydrated.conversations,
         scheduledMessages: hydrated.scheduledMessages,
@@ -736,6 +861,7 @@ export function App() {
         payload.conversations,
         payload.scheduledMessages,
         payload.profile.avatarUrl,
+        payload.settings.customWallpaperUrl,
       );
       setConversations(restored.conversations);
       setScheduledMessages(restored.scheduledMessages);
@@ -743,10 +869,12 @@ export function App() {
       setUserProfile({ ...payload.profile, avatarUrl: restored.profileAvatarUrl });
       setTheme(payload.settings.theme);
       setWallpaper(payload.settings.wallpaper);
+      setCustomWallpaperUrl(restored.customWallpaperUrl);
       setReadReceiptsEnabled(payload.settings.readReceiptsEnabled);
       if (payload.settings.accent) setAccent(payload.settings.accent);
       if (payload.settings.density) setDensity(payload.settings.density);
       if (typeof payload.settings.soundEnabled === 'boolean') setSoundEnabled(payload.settings.soundEnabled);
+      if (typeof payload.settings.hidePreviews === 'boolean') setHidePreviews(payload.settings.hidePreviews);
       if (payload.folders) setFolders(payload.folders);
       if (payload.templates) setTemplates(payload.templates);
       if (payload.reminders) setReminders(payload.reminders);
@@ -761,6 +889,7 @@ export function App() {
         payload.conversations,
         payload.scheduledMessages,
         payload.profile.avatarUrl,
+        payload.settings.customWallpaperUrl,
       );
       setConversations((prev) => {
         const existingIds = new Set(prev.map((c) => c.id));
@@ -976,12 +1105,18 @@ export function App() {
   };
 
   const deleteConversation = (id: string) => {
+    const removedIdx = conversations.findIndex((item) => item.id === id);
+    const removedConv = removedIdx >= 0 ? conversations[removedIdx] : null;
+    const removedScheduled = scheduledMessages.filter((item) => item.conversationId === id);
+    const removedReminders = reminders.filter((item) => item.conversationId === id);
+    const prevActiveId = activeId;
     const remaining = conversations.filter((item) => item.id !== id);
     const pendingTimers = replyTimersRef.current[id] ?? [];
     pendingTimers.forEach((timerId) => window.clearTimeout(timerId));
     delete replyTimersRef.current[id];
     setConversations(remaining);
     setScheduledMessages((prev) => prev.filter((item) => item.conversationId !== id));
+    setReminders((prev) => prev.filter((item) => item.conversationId !== id));
     if (activeId === id) {
       setActiveId(remaining.find((item) => !item.archived)?.id ?? remaining[0]?.id ?? null);
       setMobileChatOpen(false);
@@ -993,7 +1128,34 @@ export function App() {
     }
     setHeaderMenuOpen(false);
     setConfirmAction(null);
-    showToast('Conversation deleted');
+    if (removedConv) {
+      showToast(`Deleted "${getContactDisplayName(removedConv)}"`, 'Undo', () => {
+        setConversations((items) => {
+          if (items.some((item) => item.id === removedConv.id)) return items;
+          const next = [...items];
+          next.splice(Math.min(removedIdx, next.length), 0, removedConv);
+          return next;
+        });
+        if (removedScheduled.length > 0) {
+          setScheduledMessages((prev) => {
+            const ids = new Set(prev.map((s) => s.id));
+            return [...prev, ...removedScheduled.filter((s) => !ids.has(s.id))];
+          });
+        }
+        if (removedReminders.length > 0) {
+          setReminders((prev) => {
+            const ids = new Set(prev.map((r) => r.id));
+            return [...prev, ...removedReminders.filter((r) => !ids.has(r.id))];
+          });
+        }
+        if (prevActiveId === removedConv.id) {
+          setActiveId(removedConv.id);
+        }
+        setToast(null);
+      });
+    } else {
+      showToast('Conversation deleted');
+    }
   };
 
   const handleSelectPhoto = (photo: PhotoAttachment) => {
@@ -1222,17 +1384,38 @@ export function App() {
 
   const handleBulkDelete = () => {
     if (!activeId || selectedMessageIds.length === 0) return;
+    const convId = activeId;
+    const conv = conversations.find((item) => item.id === convId);
+    if (!conv) return;
     const idSet = new Set(selectedMessageIds);
-    const count = selectedMessageIds.length;
+    const snapshot = conv.messages
+      .map((msg, idx) => (idSet.has(msg.messageId) ? { msg, idx } : null))
+      .filter((entry): entry is { msg: ChatMessage; idx: number } => entry !== null);
+    const count = snapshot.length;
     setConversations((items) =>
       items.map((conversation) =>
-        conversation.id === activeId
+        conversation.id === convId
           ? { ...conversation, messages: conversation.messages.filter((msg) => !idSet.has(msg.messageId)) }
           : conversation,
       ),
     );
     setSelectedMessageIds([]);
-    showToast(`Deleted ${count} ${count === 1 ? 'message' : 'messages'}`);
+    showToast(`Deleted ${count} ${count === 1 ? 'message' : 'messages'}`, 'Undo', () => {
+      setConversations((items) =>
+        items.map((conversation) => {
+          if (conversation.id !== convId) return conversation;
+          const existingIds = new Set(conversation.messages.map((m) => m.messageId));
+          const nextMessages = [...conversation.messages];
+          snapshot.forEach(({ msg, idx }) => {
+            if (!existingIds.has(msg.messageId)) {
+              nextMessages.splice(Math.min(idx, nextMessages.length), 0, msg);
+            }
+          });
+          return { ...conversation, messages: nextMessages };
+        }),
+      );
+      setToast(null);
+    });
   };
 
   const handleBulkForwardStart = () => {
@@ -1285,13 +1468,20 @@ export function App() {
     );
   };
 
-  const handleCreateGroup = (name: string, members: GroupMember[]) => {
+  const handleCreateGroup = (
+    name: string,
+    members: GroupMember[],
+    avatarUrl?: string,
+    folderIds?: string[],
+  ) => {
     const id = `group-${Date.now()}`;
     const next: Conversation = {
       id,
       contactName: name,
       contactHandle: `${members.length} members`,
       title: name,
+      avatarUrl,
+      folderIds,
       isGroup: true,
       members,
       messages: [],
@@ -1305,11 +1495,25 @@ export function App() {
     showToast(`Created group "${name}"`);
   };
 
-  const handleUpdateGroup = (conversationId: string, name: string, members: GroupMember[]) => {
+  const handleUpdateGroup = (
+    conversationId: string,
+    name: string,
+    members: GroupMember[],
+    avatarUrl?: string,
+    folderIds?: string[],
+  ) => {
     setConversations((items) =>
       items.map((conv) =>
         conv.id === conversationId
-          ? { ...conv, contactName: name, title: name, contactHandle: `${members.length} members`, members }
+          ? {
+              ...conv,
+              contactName: name,
+              title: name,
+              contactHandle: `${members.length} members`,
+              avatarUrl,
+              folderIds,
+              members,
+            }
           : conv,
       ),
     );
@@ -1318,6 +1522,9 @@ export function App() {
   };
 
   const clearChatMessages = (conversationId: string) => {
+    const target = conversations.find((conv) => conv.id === conversationId);
+    const prevMessages = target ? [...target.messages] : [];
+    const prevUnread = target?.unreadCount ?? 0;
     setConversations((items) =>
       items.map((conv) =>
         conv.id === conversationId ? { ...conv, messages: [], unreadCount: 0 } : conv,
@@ -1325,7 +1532,20 @@ export function App() {
     );
     setSelectedMessageIds([]);
     setConfirmAction(null);
-    showToast('Conversation messages cleared');
+    if (prevMessages.length > 0) {
+      showToast('Conversation messages cleared', 'Undo', () => {
+        setConversations((items) =>
+          items.map((conv) =>
+            conv.id === conversationId && conv.messages.length === 0
+              ? { ...conv, messages: prevMessages, unreadCount: prevUnread }
+              : conv,
+          ),
+        );
+        setToast(null);
+      });
+    } else {
+      showToast('Conversation messages cleared');
+    }
   };
 
   const handleComposerPaste = async (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1865,7 +2085,7 @@ export function App() {
       window.clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
     }
-    setLightboxPhoto(null);
+    setLightboxState(null);
     setPreviewFile(null);
     if (inputRef.current) inputRef.current.style.height = 'auto';
   }
@@ -2017,6 +2237,8 @@ export function App() {
         scheduledCount={scheduledMessages.length}
         reminderCount={reminders.length}
         theme={theme}
+        hidePreviews={hidePreviews}
+        hasPasscode={Boolean(passcodeConfig)}
         userProfile={userProfile}
         mobileChatOpen={mobileChatOpen}
         contactsDialogOpen={contactsDialogOpen}
@@ -2041,6 +2263,8 @@ export function App() {
         onOpenStarred={() => setStarredOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+        onToggleHidePreviews={() => setHidePreviews((prev) => !prev)}
+        onLockNow={() => setIsLocked(true)}
         onRequestConfirm={(kind) => setConfirmAction({ kind })}
       />
 
@@ -2062,6 +2286,7 @@ export function App() {
               isTyping={isActiveContactTyping}
               readReceiptsEnabled={activeReadReceiptsEnabled}
               wallpaper={activeWallpaper}
+              customWallpaperUrl={activeConversation.customWallpaperUrl}
               hasCustomWallpaper={activeHasCustomWallpaper}
               globalWallpaper={wallpaper}
               chatSearchOpen={chatSearchOpen}
@@ -2097,6 +2322,7 @@ export function App() {
               }}
               onCloseHeaderMenu={() => setHeaderMenuOpen(false)}
               onSetConversationWallpaper={(wp) => setConversationWallpaper(activeConversation.id, wp)}
+              onSetConversationCustomWallpaper={(url) => setConversationCustomWallpaper(activeConversation.id, url)}
               onResetGlobalWallpaper={() => setWallpaper('default')}
               onApplyWallpaperToAll={(wp) => {
                 setWallpaper(wp);
@@ -2149,13 +2375,18 @@ export function App() {
             />
 
             <div className="chat-body-layout">
-              <div className="chat-wallpaper-surface" data-wallpaper={activeWallpaper}>
+              <div
+                className={`chat-wallpaper-surface ${resolvedCustomWallpaperUrl ? 'chat-wallpaper-custom' : ''}`}
+                data-wallpaper={resolvedCustomWallpaperUrl ? 'default' : activeWallpaper}
+                style={resolvedCustomWallpaperUrl ? { backgroundImage: `url("${resolvedCustomWallpaperUrl}")` } : undefined}
+              >
                 <MessageList
                   conversation={activeConversation}
                   displayName={activeDisplayName}
                   originalName={activeProfile?.originalName}
                   hasNickname={activeProfile?.hasNickname}
                   selfSenderId={currentUser.senderId}
+                  selfDisplayName={userProfile.displayName}
                   selfAvatarUrl={userProfile.avatarUrl}
                   reminders={reminders}
                   readReceiptsEnabled={activeReadReceiptsEnabled}
@@ -2200,9 +2431,10 @@ export function App() {
                   onClearSelection={() => setSelectedMessageIds([])}
                   onBulkForward={handleBulkForwardStart}
                   onBulkDelete={handleBulkDelete}
-                  onOpenPhoto={setLightboxPhoto}
+                  onOpenPhoto={openPhotoInLightbox}
                   onOpenFile={setPreviewFile}
                   onToggleVoicePlayback={voice.toggleVoicePlayback}
+                  onSeekVoice={voice.seekVoice}
                   onCyclePlaybackSpeed={voice.cyclePlaybackSpeed}
                   onVotePoll={(messageId, optionId) => handleVotePoll(activeConversation.id, messageId, optionId)}
                   onChangeEditingText={(messageId, text) => setEditingMessage({ messageId, text })}
@@ -2311,7 +2543,7 @@ export function App() {
                   contactDisplayName={activeDisplayName}
                   playingVoiceId={voice.playingVoiceId}
                   onClose={() => setSharedDrawerOpen(false)}
-                  onOpenPhoto={setLightboxPhoto}
+                  onOpenPhoto={openPhotoInLightbox}
                   onOpenFile={setPreviewFile}
                   onPlayVoice={voice.toggleVoicePlayback}
                   onJumpToMessage={(messageId) => jumpToMessage(messageId, true)}
@@ -2464,6 +2696,7 @@ export function App() {
         mode={groupDialogMode}
         groupConversation={activeConversation?.isGroup ? activeConversation : null}
         conversations={conversations}
+        folders={folders}
         selfSenderId={currentUser.senderId}
         selfDisplayName={userProfile.displayName}
         onClose={() => setGroupDialogMode(null)}
@@ -2491,7 +2724,10 @@ export function App() {
         density={density}
         soundEnabled={soundEnabled}
         defaultWallpaper={wallpaper}
+        customWallpaperUrl={customWallpaperUrl}
         defaultReadReceipts={readReceiptsEnabled}
+        hidePreviews={hidePreviews}
+        passcodeConfig={passcodeConfig}
         conversationCount={conversations.length}
         messageCount={totalMessageCount}
         referencedMediaRefs={referencedMediaRefs}
@@ -2502,7 +2738,17 @@ export function App() {
         onChangeDensity={setDensity}
         onToggleSound={() => setSoundEnabled((prev) => !prev)}
         onChangeDefaultWallpaper={setWallpaper}
+        onChangeCustomWallpaper={(url) => {
+          setCustomWallpaperUrl(url);
+          showToast(url ? 'Custom wallpaper saved' : 'Custom wallpaper removed');
+        }}
         onToggleDefaultReadReceipts={() => setReadReceiptsEnabled((prev) => !prev)}
+        onToggleHidePreviews={() => setHidePreviews((prev) => !prev)}
+        onSavePasscode={(config) => {
+          setPasscodeConfig(config);
+          if (!config) setIsLocked(false);
+        }}
+        onLockNow={() => setIsLocked(true)}
         onExportBackup={() => { void handleExportBackup(); }}
         onRestoreBackup={(payload, mode) => { void handleRestoreBackup(payload, mode); }}
       />
@@ -2556,7 +2802,12 @@ export function App() {
       <OfflineBanner />
 
       {toast && (
-        <div key={toast.id} className="app-toast" role="status" aria-live="polite">
+        <div
+          key={toast.id}
+          className={`app-toast ${toast.actionLabel ? 'app-toast-undo' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
           <span>{toast.message}</span>
           {toast.actionLabel && toast.onAction && (
             <button type="button" className="app-toast-action" onClick={toast.onAction}>
@@ -2571,30 +2822,28 @@ export function App() {
           >
             <Icon name="close" size={13} />
           </button>
+          {toast.actionLabel && <span className="app-toast-progress" aria-hidden="true" />}
         </div>
       )}
 
-      {lightboxPhoto && (
-        <div
-          className="photo-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightboxPhoto.alt}
-          onClick={() => setLightboxPhoto(null)}
-        >
-          <div className="photo-lightbox-inner" onClick={(event) => event.stopPropagation()}>
-            <button
-              type="button"
-              className="photo-lightbox-close"
-              onClick={() => setLightboxPhoto(null)}
-              aria-label="Close photo preview"
-            >
-              <Icon name="close" size={18} />
-            </button>
-            <PhotoImage photo={lightboxPhoto} className="photo-lightbox-image" />
-            <p className="photo-lightbox-caption">{lightboxPhoto.alt}</p>
-          </div>
-        </div>
+      {lightboxState && (
+        <PhotoLightbox
+          items={lightboxState.items}
+          activeIndex={lightboxState.index}
+          onChangeIndex={(nextIdx) =>
+            setLightboxState((prev) => (prev ? { ...prev, index: nextIdx } : null))
+          }
+          onJumpToMessage={(messageId) => jumpToMessage(messageId, true)}
+          onClose={() => setLightboxState(null)}
+        />
+      )}
+
+      {isLocked && passcodeConfig && (
+        <PasscodeLockScreen
+          config={passcodeConfig}
+          userName={userProfile.displayName}
+          onUnlock={() => setIsLocked(false)}
+        />
       )}
     </div>
   );

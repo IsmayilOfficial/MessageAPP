@@ -1,8 +1,10 @@
+import { ChangeEvent, useRef } from 'react';
 import { DISAPPEARING_OPTIONS, formatDisappearingShort } from '../data/productivity';
 import { CHAT_WALLPAPERS, ChatWallpaperId } from '../data/wallpapers';
 import { Conversation, DisappearingDurationSec } from '../types/messages';
 import { ContactProfile } from '../utils/contacts';
 import { downloadConversationExport } from '../utils/exportConversation';
+import { readImageAsOptimizedBlob, saveMediaBlob } from '../utils/mediaStore';
 import { Avatar, Icon } from './Icon';
 
 interface ChatHeaderProps {
@@ -14,6 +16,7 @@ interface ChatHeaderProps {
   isTyping: boolean;
   readReceiptsEnabled: boolean;
   wallpaper: ChatWallpaperId;
+  customWallpaperUrl?: string;
   hasCustomWallpaper: boolean;
   globalWallpaper: ChatWallpaperId;
   chatSearchOpen: boolean;
@@ -28,6 +31,7 @@ interface ChatHeaderProps {
   onToggleHeaderMenu: () => void;
   onCloseHeaderMenu: () => void;
   onSetConversationWallpaper: (wallpaper: ChatWallpaperId | null) => void;
+  onSetConversationCustomWallpaper: (url: string | null) => void;
   onResetGlobalWallpaper: () => void;
   onApplyWallpaperToAll: (wallpaper: ChatWallpaperId) => void;
   onOpenContacts: () => void;
@@ -54,6 +58,7 @@ export function ChatHeader({
   isTyping,
   readReceiptsEnabled,
   wallpaper,
+  customWallpaperUrl,
   hasCustomWallpaper,
   globalWallpaper,
   chatSearchOpen,
@@ -68,6 +73,7 @@ export function ChatHeader({
   onToggleHeaderMenu,
   onCloseHeaderMenu,
   onSetConversationWallpaper,
+  onSetConversationCustomWallpaper,
   onResetGlobalWallpaper,
   onApplyWallpaperToAll,
   onOpenContacts,
@@ -85,6 +91,17 @@ export function ChatHeader({
   onOpenScheduledManager,
 }: ChatHeaderProps) {
   const timerShort = formatDisappearingShort(conversation.disappearingDurationSec);
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
+
+  const handleWallpaperUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    const blob = await readImageAsOptimizedBlob(file, 1600);
+    const url = await saveMediaBlob(blob);
+    onSetConversationCustomWallpaper(url);
+  };
+
   return (
     <header className="chat-header">
       <button
@@ -233,7 +250,36 @@ export function ChatHeader({
                   })}
                 </div>
               </div>
-              {hasCustomWallpaper && (
+              <div className="wallpaper-section">
+                <span className="wallpaper-section-title">Custom photo</span>
+                <div className="wallpaper-custom-actions">
+                  <button
+                    type="button"
+                    className="wallpaper-apply-all-btn"
+                    onClick={() => wallpaperInputRef.current?.click()}
+                  >
+                    {customWallpaperUrl ? 'Change wallpaper photo' : 'Upload wallpaper photo'}
+                  </button>
+                  {customWallpaperUrl && (
+                    <button
+                      type="button"
+                      className="wallpaper-reset-btn"
+                      onClick={() => onSetConversationCustomWallpaper(null)}
+                    >
+                      Remove
+                    </button>
+                  )}
+                  <input
+                    ref={wallpaperInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(event) => { void handleWallpaperUpload(event); }}
+                    tabIndex={-1}
+                  />
+                </div>
+              </div>
+              {hasCustomWallpaper && !customWallpaperUrl && (
                 <div className="wallpaper-footer-action">
                   <button
                     type="button"
@@ -415,6 +461,30 @@ export function ChatHeader({
             >
               <Icon name="fileText" size={14} />
               <span>Export as text (.txt)</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="header-menu-item"
+              onClick={() => {
+                downloadConversationExport(conversation, 'md', selfSenderId, selfDisplayName);
+                onCloseHeaderMenu();
+              }}
+            >
+              <Icon name="fileText" size={14} />
+              <span>Export as Markdown (.md)</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="header-menu-item"
+              onClick={() => {
+                downloadConversationExport(conversation, 'html', selfSenderId, selfDisplayName);
+                onCloseHeaderMenu();
+              }}
+            >
+              <Icon name="printer" size={14} />
+              <span>Printable transcript (.html)</span>
             </button>
             <button
               type="button"

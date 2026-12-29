@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Conversation } from '../types/messages.ts';
 import {
+  buildConversationHtmlExport,
   buildConversationJsonExport,
+  buildConversationMarkdownExport,
   buildConversationTextExport,
   parseFullBackupJson,
 } from './exportConversation.ts';
@@ -128,5 +130,49 @@ test('parseFullBackupJson preserves Round 5 preferences, avatar, folders, templa
     assert.equal(result.data.folders?.length, 1);
     assert.equal(result.data.templates?.length, 1);
     assert.equal(result.data.reminders?.length, 1);
+  }
+});
+
+test('markdown and printable html exports format rich content and escape untrusted html', () => {
+  const md = buildConversationMarkdownExport(sampleConversation, 'self', 'Alex Morgan');
+  assert.match(md, /^# Weekend Crew/m);
+  assert.match(md, /`checklist\.md`/);
+  assert.match(md, /\*\*Poll:\*\* Time\?/);
+
+  const xssConv: Conversation = {
+    ...sampleConversation,
+    messages: [
+      {
+        sender: { senderId: 'maya', displayName: 'Maya <script>' },
+        messageId: 'mx1',
+        sentDate: '2026-05-01T10:00:00.000Z',
+        text: '<img src=x onerror=alert(1)> & "hello"',
+      },
+    ],
+  };
+  const html = buildConversationHtmlExport(xssConv, 'self', 'Alex Morgan');
+  assert.match(html, /@media print/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;hello&quot;/);
+});
+
+test('parseFullBackupJson preserves customWallpaperUrl and hidePreviews settings', () => {
+  const result = parseFullBackupJson(
+    JSON.stringify({
+      conversations: [sampleConversation],
+      settings: {
+        theme: 'dark',
+        wallpaper: 'default',
+        customWallpaperUrl: 'data:image/jpeg;base64,abc123',
+        readReceiptsEnabled: true,
+        hidePreviews: true,
+      },
+    }),
+  );
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.data.settings.customWallpaperUrl, 'data:image/jpeg;base64,abc123');
+    assert.equal(result.data.settings.hidePreviews, true);
   }
 });

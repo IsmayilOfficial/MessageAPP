@@ -1,4 +1,4 @@
-import { RefObject } from 'react';
+import { RefObject, useState } from 'react';
 import { formatRemainingTime } from '../data/productivity';
 import {
   ChatMessage,
@@ -17,6 +17,7 @@ import {
 } from '../utils/messageFormatting';
 import { extractLinksFromText, renderRichMessageText } from '../utils/richText';
 import { PlaybackSpeed } from '../utils/storage';
+import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { FileAttachmentCard } from './FileAttachmentCard';
 import { Avatar, Icon } from './Icon';
 import { LinkPreviewCard } from './LinkPreviewCard';
@@ -32,6 +33,7 @@ interface MessageListProps {
   originalName?: string;
   hasNickname?: boolean;
   selfSenderId: string;
+  selfDisplayName: string;
   selfAvatarUrl?: string;
   reminders: MessageReminder[];
   readReceiptsEnabled: boolean;
@@ -72,6 +74,7 @@ interface MessageListProps {
   onOpenPhoto: (photo: PhotoAttachment) => void;
   onOpenFile: (file: FileAttachment) => void;
   onToggleVoicePlayback: (voiceId: string, durationSec: number, audioDataUrl?: string) => void;
+  onSeekVoice?: (voiceId: string, ratio: number, durationSec: number, audioDataUrl?: string) => void;
   onCyclePlaybackSpeed: () => void;
   onVotePoll: (messageId: string, optionId: string) => void;
   onChangeEditingText: (messageId: string, text: string) => void;
@@ -96,6 +99,7 @@ export function MessageList({
   originalName,
   hasNickname,
   selfSenderId,
+  selfDisplayName,
   selfAvatarUrl,
   reminders,
   readReceiptsEnabled,
@@ -136,6 +140,7 @@ export function MessageList({
   onOpenPhoto,
   onOpenFile,
   onToggleVoicePlayback,
+  onSeekVoice,
   onCyclePlaybackSpeed,
   onVotePoll,
   onChangeEditingText,
@@ -159,6 +164,18 @@ export function MessageList({
   const mentionNames = conversation.isGroup
     ? (conversation.members ?? []).map((member) => member.displayName)
     : undefined;
+  const [expandedEmojiPickerMsgId, setExpandedEmojiPickerMsgId] = useState<string | null>(null);
+  const [reactionDetailsMsgId, setReactionDetailsMsgId] = useState<string | null>(null);
+
+  const resolveReactorName = (reactorId: string): string => {
+    if (reactorId === selfSenderId) return `${selfDisplayName} (You)`;
+    if (conversation.isGroup) {
+      const match = (conversation.members ?? []).find((member) => member.senderId === reactorId);
+      if (match) return match.displayName;
+    }
+    return displayName;
+  };
+
   const reminderByMsgId = new Map<string, MessageReminder>();
   for (const reminder of reminders) {
     if (reminder.conversationId === conversation.id) {
@@ -490,9 +507,21 @@ export function MessageList({
                                   message.voiceNote!.audioDataUrl,
                                 )
                               }
+                              onSeek={
+                                onSeekVoice
+                                  ? (ratio) =>
+                                      onSeekVoice(
+                                        message.messageId,
+                                        ratio,
+                                        message.voiceNote!.durationSec,
+                                        message.voiceNote!.audioDataUrl,
+                                      )
+                                  : undefined
+                              }
                               playbackSpeed={playbackSpeed}
                               onCycleSpeed={onCyclePlaybackSpeed}
                               variant={outgoing ? 'outgoing' : 'incoming'}
+                              downloadLabel={`${displayName}-voice-${message.messageId.slice(0, 6)}`}
                             />
                           )}
                           {message.poll && (
@@ -597,7 +626,10 @@ export function MessageList({
                                   key={emoji}
                                   type="button"
                                   className={`reaction-option ${active ? 'reaction-option-active' : ''}`}
-                                  onClick={() => onToggleReaction(message.messageId, emoji)}
+                                  onClick={() => {
+                                    setExpandedEmojiPickerMsgId(null);
+                                    onToggleReaction(message.messageId, emoji);
+                                  }}
                                   aria-label={`React with ${emoji}`}
                                   aria-pressed={active}
                                 >
@@ -605,6 +637,32 @@ export function MessageList({
                                 </button>
                               );
                             })}
+                            <button
+                              type="button"
+                              className={`reaction-option reaction-option-more ${
+                                expandedEmojiPickerMsgId === message.messageId ? 'reaction-option-active' : ''
+                              }`}
+                              onClick={() =>
+                                setExpandedEmojiPickerMsgId((curr) =>
+                                  curr === message.messageId ? null : message.messageId,
+                                )
+                              }
+                              aria-label="More reaction emojis"
+                              title="More emojis"
+                            >
+                              <Icon name="plus" size={14} />
+                            </button>
+                            {expandedEmojiPickerMsgId === message.messageId && (
+                              <div className="reaction-full-emoji-popover">
+                                <EmojiPickerPopover
+                                  onSelect={(emoji) => {
+                                    setExpandedEmojiPickerMsgId(null);
+                                    onToggleReaction(message.messageId, emoji);
+                                  }}
+                                  onClose={() => setExpandedEmojiPickerMsgId(null)}
+                                />
+                              </div>
+                            )}
                           </div>
                         )}
                         {menuOpen && (
@@ -718,23 +776,82 @@ export function MessageList({
                         )}
                       </div>
                       {reactionEntries.length > 0 && (
-                        <div className="reaction-list">
-                          {reactionEntries.map(([emoji, users]) => {
-                            const reactedByMe = users.includes(selfSenderId);
-                            return (
-                              <button
-                                key={emoji}
-                                type="button"
-                                className={`reaction-chip ${reactedByMe ? 'reaction-chip-active' : ''}`}
-                                onClick={() => onToggleReaction(message.messageId, emoji)}
-                                aria-pressed={reactedByMe}
-                                aria-label={`Toggle ${emoji} reaction (${users.length})`}
-                              >
-                                <span aria-hidden="true">{emoji}</span>
-                                <span className="reaction-count">{users.length}</span>
-                              </button>
-                            );
-                          })}
+                        <div className="reaction-list-wrap">
+                          <div className="reaction-list">
+                            {reactionEntries.map(([emoji, users]) => {
+                              const reactedByMe = users.includes(selfSenderId);
+                              const reactorList = users.map(resolveReactorName).join(', ');
+                              return (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  className={`reaction-chip ${reactedByMe ? 'reaction-chip-active' : ''}`}
+                                  onClick={() => onToggleReaction(message.messageId, emoji)}
+                                  aria-pressed={reactedByMe}
+                                  aria-label={`Toggle ${emoji} reaction (${users.length}: ${reactorList})`}
+                                  title={`${emoji} by ${reactorList}`}
+                                >
+                                  <span aria-hidden="true">{emoji}</span>
+                                  <span className="reaction-count">{users.length}</span>
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              className="reaction-details-trigger"
+                              onClick={() =>
+                                setReactionDetailsMsgId((curr) =>
+                                  curr === message.messageId ? null : message.messageId,
+                                )
+                              }
+                              aria-label="View reaction details"
+                              aria-expanded={reactionDetailsMsgId === message.messageId}
+                              title="Who reacted"
+                            >
+                              Who reacted
+                            </button>
+                          </div>
+                          {reactionDetailsMsgId === message.messageId && (
+                            <div className="reaction-details-popover" role="dialog" aria-label="Reaction details">
+                              <div className="reaction-details-head">
+                                <strong>Reactions</strong>
+                                <button
+                                  type="button"
+                                  className="icon-button emoji-close-btn"
+                                  onClick={() => setReactionDetailsMsgId(null)}
+                                  aria-label="Close reaction details"
+                                >
+                                  <Icon name="close" size={14} />
+                                </button>
+                              </div>
+                              <div className="reaction-details-list">
+                                {reactionEntries.map(([emoji, users]) => (
+                                  <div key={emoji} className="reaction-details-group">
+                                    <span className="reaction-details-emoji">{emoji}</span>
+                                    <div className="reaction-details-users">
+                                      {users.map((uid) => {
+                                        const isMe = uid === selfSenderId;
+                                        return (
+                                          <div key={uid} className="reaction-details-user-row">
+                                            <span>{resolveReactorName(uid)}</span>
+                                            {isMe && (
+                                              <button
+                                                type="button"
+                                                className="reaction-remove-btn"
+                                                onClick={() => onToggleReaction(message.messageId, emoji)}
+                                              >
+                                                Remove
+                                              </button>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                       <div className="message-meta">

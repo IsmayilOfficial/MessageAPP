@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import { ACCENT_PRESETS, AccentColor, MessageDensity } from '../data/accents';
 import { CHAT_WALLPAPERS, ChatWallpaperId } from '../data/wallpapers';
-import { UserProfile } from '../types/messages';
+import { UserProfile, PasscodeConfig } from '../types/messages';
 import { FullBackupPayload, parseFullBackupJson } from '../utils/exportConversation';
 import { formatFileSize } from '../utils/fileAttachments';
 import {
@@ -10,6 +10,7 @@ import {
   readImageAsOptimizedBlob,
   saveMediaBlob,
 } from '../utils/mediaStore';
+import { AUTO_LOCK_OPTIONS, createPasscodeConfig, isValidPin } from '../utils/passcode';
 import { Avatar, Icon } from './Icon';
 import { PWAInstallButton } from './PWAInstallBanner';
 
@@ -21,7 +22,10 @@ interface SettingsDialogProps {
   density: MessageDensity;
   soundEnabled: boolean;
   defaultWallpaper: ChatWallpaperId;
+  customWallpaperUrl?: string;
   defaultReadReceipts: boolean;
+  hidePreviews: boolean;
+  passcodeConfig: PasscodeConfig | null;
   conversationCount: number;
   messageCount: number;
   referencedMediaRefs: Set<string>;
@@ -32,7 +36,11 @@ interface SettingsDialogProps {
   onChangeDensity: (density: MessageDensity) => void;
   onToggleSound: () => void;
   onChangeDefaultWallpaper: (wallpaper: ChatWallpaperId) => void;
+  onChangeCustomWallpaper: (url: string | undefined) => void;
   onToggleDefaultReadReceipts: () => void;
+  onToggleHidePreviews: () => void;
+  onSavePasscode: (config: PasscodeConfig | null) => void;
+  onLockNow: () => void;
   onExportBackup: () => void;
   onRestoreBackup: (payload: FullBackupPayload, mode: 'replace' | 'merge') => void;
 }
@@ -45,7 +53,10 @@ export function SettingsDialog({
   density,
   soundEnabled,
   defaultWallpaper,
+  customWallpaperUrl,
   defaultReadReceipts,
+  hidePreviews,
+  passcodeConfig,
   conversationCount,
   messageCount,
   referencedMediaRefs,
@@ -56,7 +67,11 @@ export function SettingsDialog({
   onChangeDensity,
   onToggleSound,
   onChangeDefaultWallpaper,
+  onChangeCustomWallpaper,
   onToggleDefaultReadReceipts,
+  onToggleHidePreviews,
+  onSavePasscode,
+  onLockNow,
   onExportBackup,
   onRestoreBackup,
 }: SettingsDialogProps) {
@@ -65,14 +80,23 @@ export function SettingsDialog({
   const [statusText, setStatusText] = useState(profile.statusText);
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(profile.avatarUrl);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [wallpaperBusy, setWallpaperBusy] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [pendingBackup, setPendingBackup] = useState<FullBackupPayload | null>(null);
   const [storageStats, setStorageStats] = useState<{ count: number; totalBytes: number } | null>(null);
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [pinAutoLock, setPinAutoLock] = useState<PasscodeConfig['autoLockMinutes']>(
+    passcodeConfig?.autoLockMinutes ?? 5,
+  );
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [pinNotice, setPinNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -84,6 +108,11 @@ export function SettingsDialog({
     setBackupError(null);
     setPendingBackup(null);
     setCleanupNotice(null);
+    setPinDraft('');
+    setPinConfirm('');
+    setPinAutoLock(passcodeConfig?.autoLockMinutes ?? 5);
+    setPinError(null);
+    setPinNotice(null);
 
     let active = true;
     void getMediaStorageStats().then((stats) => {
@@ -168,6 +197,40 @@ export function SettingsDialog({
     } finally {
       setCleaning(false);
     }
+  };
+
+  const handleCustomWallpaperChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    setWallpaperBusy(true);
+    try {
+      const blob = await readImageAsOptimizedBlob(file, 1600);
+      const url = await saveMediaBlob(blob);
+      onChangeCustomWallpaper(url);
+      const stats = await getMediaStorageStats();
+      setStorageStats(stats);
+    } finally {
+      setWallpaperBusy(false);
+    }
+  };
+
+  const handleSetPasscode = async () => {
+    setPinError(null);
+    setPinNotice(null);
+    if (!isValidPin(pinDraft)) {
+      setPinError('Enter a 4 to 6 digit numeric passcode.');
+      return;
+    }
+    if (pinDraft !== pinConfirm) {
+      setPinError('Passcodes do not match.');
+      return;
+    }
+    const nextConfig = await createPasscodeConfig(pinDraft, pinAutoLock);
+    onSavePasscode(nextConfig);
+    setPinDraft('');
+    setPinConfirm('');
+    setPinNotice(passcodeConfig ? 'Passcode updated.' : 'Local passcode enabled.');
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -417,6 +480,161 @@ export function SettingsDialog({
                 );
               })}
             </div>
+            <div className="avatar-upload-controls wallpaper-settings-upload">
+              <button
+                type="button"
+                className="contact-secondary-button avatar-upload-btn"
+                onClick={() => wallpaperInputRef.current?.click()}
+                disabled={wallpaperBusy}
+              >
+                <Icon name="image" size={13} />
+                <span>{customWallpaperUrl ? 'Change wallpaper photo' : 'Upload custom photo'}</span>
+              </button>
+              {customWallpaperUrl && (
+                <button
+                  type="button"
+                  className="contact-secondary-button avatar-upload-btn"
+                  onClick={() => onChangeCustomWallpaper(undefined)}
+                >
+                  Remove photo
+                </button>
+              )}
+              <input
+                ref={wallpaperInputRef}
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(event) => { void handleCustomWallpaperChange(event); }}
+                tabIndex={-1}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-section">
+          <h3>Privacy &amp; lock</h3>
+          <div className="settings-row">
+            <div>
+              <strong>Hide message previews</strong>
+              <span>Mask message text and drafts in the conversation list</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hidePreviews}
+              aria-label="Toggle hide message previews"
+              className={`menu-switch ${hidePreviews ? 'menu-switch-on' : ''}`}
+              onClick={onToggleHidePreviews}
+            >
+              <span className="menu-switch-thumb" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="passcode-settings-card">
+            <div className="settings-section-head">
+              <strong>Local passcode lock</strong>
+              {passcodeConfig && (
+                <span className="passcode-active-pill">
+                  <Icon name="lock" size={11} />
+                  <span>Enabled</span>
+                </span>
+              )}
+            </div>
+            <p className="settings-helper">
+              Protects this browser workspace with a 4–6 digit PIN stored as a salted hash.
+            </p>
+            <div className="modal-form-grid">
+              <label className="modal-field">
+                <span>{passcodeConfig ? 'New passcode (4–6 digits)' : 'Passcode (4–6 digits)'}</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pinDraft}
+                  onChange={(event) => {
+                    setPinDraft(event.target.value.replace(/\D/g, ''));
+                    setPinError(null);
+                  }}
+                  placeholder="••••"
+                  className="contact-nickname-input"
+                />
+              </label>
+              <label className="modal-field">
+                <span>Confirm passcode</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pinConfirm}
+                  onChange={(event) => {
+                    setPinConfirm(event.target.value.replace(/\D/g, ''));
+                    setPinError(null);
+                  }}
+                  placeholder="••••"
+                  className="contact-nickname-input"
+                />
+              </label>
+            </div>
+            <div className="settings-wallpaper-row">
+              <span className="settings-sub-label">Auto-lock after inactivity</span>
+              <div className="settings-wallpaper-grid">
+                {AUTO_LOCK_OPTIONS.map((opt) => {
+                  const active = (passcodeConfig ? passcodeConfig.autoLockMinutes : pinAutoLock) === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`settings-wallpaper-chip ${active ? 'settings-wallpaper-chip-active' : ''}`}
+                      onClick={() => {
+                        setPinAutoLock(opt.value);
+                        if (passcodeConfig) {
+                          onSavePasscode({ ...passcodeConfig, autoLockMinutes: opt.value });
+                        }
+                      }}
+                    >
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {pinError && <p className="schedule-error" role="alert">{pinError}</p>}
+            {pinNotice && <span className="contact-saved-note">{pinNotice}</span>}
+            <div className="settings-backup-actions">
+              <button
+                type="button"
+                className="contact-primary-button"
+                onClick={() => { void handleSetPasscode(); }}
+                disabled={!pinDraft || !pinConfirm}
+              >
+                {passcodeConfig ? 'Update passcode' : 'Enable passcode'}
+              </button>
+              {passcodeConfig && (
+                <>
+                  <button
+                    type="button"
+                    className="contact-secondary-button"
+                    onClick={() => {
+                      onClose();
+                      onLockNow();
+                    }}
+                  >
+                    <Icon name="lock" size={13} />
+                    <span>Lock now</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="contact-danger-button"
+                    onClick={() => {
+                      onSavePasscode(null);
+                      setPinNotice('Passcode removed.');
+                    }}
+                  >
+                    Remove passcode
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
@@ -520,6 +738,8 @@ export function SettingsDialog({
             <div className="shortcut-item"><span>Quick switcher</span><kbd className="switcher-kbd">⌘ / Ctrl + K</kbd></div>
             <div className="shortcut-item"><span>Global search</span><kbd className="switcher-kbd">⌘ / Ctrl + Shift + F</kbd></div>
             <div className="shortcut-item"><span>Search in chat</span><kbd className="switcher-kbd">⌘ / Ctrl + F</kbd></div>
+            <div className="shortcut-item"><span>Jump between chats</span><kbd className="switcher-kbd">Alt + ↑ / ↓</kbd></div>
+            <div className="shortcut-item"><span>Lock app</span><kbd className="switcher-kbd">⌘ / Ctrl + Shift + L</kbd></div>
             <div className="shortcut-item"><span>Edit last message</span><kbd className="switcher-kbd">↑ in empty box</kbd></div>
             <div className="shortcut-item"><span>Templates</span><kbd className="switcher-kbd">/ in empty box</kbd></div>
             <div className="shortcut-item"><span>New line</span><kbd className="switcher-kbd">Shift + ↵</kbd></div>

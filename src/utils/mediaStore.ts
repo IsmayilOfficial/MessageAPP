@@ -293,15 +293,18 @@ export async function exportMediaAwareData(
   conversations: Conversation[],
   scheduledMessages: ScheduledMessage[],
   profileAvatarUrl?: string,
+  customWallpaperUrl?: string,
 ): Promise<{
   conversations: Conversation[];
   scheduledMessages: ScheduledMessage[];
   profileAvatarUrl?: string;
+  customWallpaperUrl?: string;
 }> {
   const hydratedConvs = await Promise.all(
     conversations.map(async (conv) => ({
       ...conv,
       avatarUrl: await resolveRefToDataUrl(conv.avatarUrl),
+      customWallpaperUrl: await resolveRefToDataUrl(conv.customWallpaperUrl),
       messages: await Promise.all(
         conv.messages.map(async (msg) => {
           const photo = msg.photo
@@ -341,11 +344,13 @@ export async function exportMediaAwareData(
   );
 
   const hydratedProfileAvatar = await resolveRefToDataUrl(profileAvatarUrl);
+  const hydratedCustomWallpaper = await resolveRefToDataUrl(customWallpaperUrl);
 
   return {
     conversations: hydratedConvs,
     scheduledMessages: hydratedScheduled,
     profileAvatarUrl: hydratedProfileAvatar,
+    customWallpaperUrl: hydratedCustomWallpaper,
   };
 }
 
@@ -353,15 +358,18 @@ export async function restoreMediaToIdb(
   conversations: Conversation[],
   scheduledMessages: ScheduledMessage[],
   profileAvatarUrl?: string,
+  customWallpaperUrl?: string,
 ): Promise<{
   conversations: Conversation[];
   scheduledMessages: ScheduledMessage[];
   profileAvatarUrl?: string;
+  customWallpaperUrl?: string;
 }> {
   const nextConvs = await Promise.all(
     conversations.map(async (conv) => ({
       ...conv,
       avatarUrl: await offloadDataUrlToIdb(conv.avatarUrl),
+      customWallpaperUrl: await offloadDataUrlToIdb(conv.customWallpaperUrl),
       messages: await Promise.all(
         conv.messages.map(async (msg) => {
           const photo = msg.photo
@@ -401,10 +409,12 @@ export async function restoreMediaToIdb(
   );
 
   const nextProfileAvatar = await offloadDataUrlToIdb(profileAvatarUrl);
+  const nextCustomWallpaper = await offloadDataUrlToIdb(customWallpaperUrl);
 
   return {
     conversations: nextConvs,
     scheduledMessages: nextScheduled,
     profileAvatarUrl: nextProfileAvatar,
+    customWallpaperUrl: nextCustomWallpaper,
   };
 }

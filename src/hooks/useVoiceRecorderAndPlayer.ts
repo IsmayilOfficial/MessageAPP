@@ -86,47 +86,60 @@ export function useVoiceRecorderAndPlayer({ onBeforeRecord }: UseVoiceOptions = 
     setVoiceProgress(0);
   };
 
-  const toggleVoicePlayback = (voiceId: string, durationSec: number, audioDataUrl?: string) => {
-    if (playingVoiceId === voiceId) {
+  const startSimulatedAt = (durationSec: number, initialProgress: number) => {
+    const safeProgress = Math.max(0, Math.min(0.99, initialProgress));
+    voicePlaybackRef.current = {
+      durationSec,
+      progress: safeProgress,
+      lastTickAt: Date.now(),
+    };
+    setVoiceProgress(safeProgress);
+    const durationMs = Math.max(1000, durationSec * 1000);
+    playbackIntervalRef.current = window.setInterval(() => {
+      const current = voicePlaybackRef.current;
+      if (!current) return;
+      const now = Date.now();
+      const deltaMs = Math.max(0, now - current.lastTickAt);
+      current.lastTickAt = now;
+      const nextProgress = Math.min(1, current.progress + (deltaMs * playbackSpeedRef.current) / durationMs);
+      current.progress = nextProgress;
+      setVoiceProgress(nextProgress);
+      if (nextProgress >= 1) {
+        stopPlayback();
+      }
+    }, 50);
+  };
+
+  const toggleVoicePlayback = (
+    voiceId: string,
+    durationSec: number,
+    audioDataUrl?: string,
+    initialProgress = 0,
+  ) => {
+    if (playingVoiceId === voiceId && initialProgress === 0) {
       stopPlayback();
       return;
     }
     stopPlayback();
     setPlayingVoiceId(voiceId);
-    setVoiceProgress(0);
-
-    const startSimulatedPlayback = () => {
-      voicePlaybackRef.current = {
-        durationSec,
-        progress: 0,
-        lastTickAt: Date.now(),
-      };
-      const durationMs = Math.max(1000, durationSec * 1000);
-      playbackIntervalRef.current = window.setInterval(() => {
-        const current = voicePlaybackRef.current;
-        if (!current) return;
-        const now = Date.now();
-        const deltaMs = Math.max(0, now - current.lastTickAt);
-        current.lastTickAt = now;
-        const nextProgress = Math.min(1, current.progress + (deltaMs * playbackSpeedRef.current) / durationMs);
-        current.progress = nextProgress;
-        setVoiceProgress(nextProgress);
-        if (nextProgress >= 1) {
-          stopPlayback();
-        }
-      }, 50);
-    };
+    const safeProgress = Math.max(0, Math.min(0.99, initialProgress));
+    setVoiceProgress(safeProgress);
 
     if (audioDataUrl) {
       void (async () => {
         try {
           const resolvedSrc = await resolveMediaUrl(audioDataUrl);
           if (!resolvedSrc) {
-            startSimulatedPlayback();
+            startSimulatedAt(durationSec, safeProgress);
             return;
           }
           const audio = new Audio(resolvedSrc);
           audio.playbackRate = playbackSpeedRef.current;
+          audio.onloadedmetadata = () => {
+            if (safeProgress > 0 && audio.duration && Number.isFinite(audio.duration)) {
+              audio.currentTime = audio.duration * safeProgress;
+            }
+          };
           audio.ontimeupdate = () => {
             if (audio.duration && Number.isFinite(audio.duration)) {
               setVoiceProgress(Math.min(1, audio.currentTime / audio.duration));
@@ -143,7 +156,29 @@ export function useVoiceRecorderAndPlayer({ onBeforeRecord }: UseVoiceOptions = 
       return;
     }
 
-    startSimulatedPlayback();
+    startSimulatedAt(durationSec, safeProgress);
+  };
+
+  const seekVoice = (
+    voiceId: string,
+    ratio: number,
+    durationSec: number,
+    audioDataUrl?: string,
+  ) => {
+    const safeRatio = Math.max(0, Math.min(0.99, ratio));
+    if (playingVoiceId === voiceId) {
+      setVoiceProgress(safeRatio);
+      if (realAudioRef.current && realAudioRef.current.duration && Number.isFinite(realAudioRef.current.duration)) {
+        realAudioRef.current.currentTime = realAudioRef.current.duration * safeRatio;
+        return;
+      }
+      if (voicePlaybackRef.current) {
+        voicePlaybackRef.current.progress = safeRatio;
+        voicePlaybackRef.current.lastTickAt = Date.now();
+        return;
+      }
+    }
+    toggleVoicePlayback(voiceId, durationSec, audioDataUrl, safeRatio);
   };
 
   const stopRecordingTimer = () => {
@@ -287,6 +322,7 @@ export function useVoiceRecorderAndPlayer({ onBeforeRecord }: UseVoiceOptions = 
     playbackSpeed,
     cyclePlaybackSpeed,
     toggleVoicePlayback,
+    seekVoice,
     stopPlayback,
     startRecording,
     cancelRecording,

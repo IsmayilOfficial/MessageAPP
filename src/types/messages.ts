@@ -119,6 +119,12 @@ export interface UserProfile {
   avatarUrl?: string;
 }
 
+export interface PasscodeConfig {
+  hash: string;
+  salt: string;
+  autoLockMinutes: 0 | 1 | 5 | 15 | 30;
+}
+
 export interface Conversation {
   id: string;
   contactName: string;
@@ -139,6 +145,7 @@ export interface Conversation {
   muted?: boolean;
   readReceipts?: boolean;
   wallpaper?: string;
+  customWallpaperUrl?: string;
   isGroup?: boolean;
   members?: GroupMember[];
   folderIds?: string[];

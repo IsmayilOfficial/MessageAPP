@@ -83,6 +83,7 @@ export function collectReferencedMediaRefs(
   conversations: Conversation[],
   scheduledMessages: ScheduledMessage[],
   userProfile?: UserProfile | null,
+  customWallpaperUrl?: string | null,
 ): Set<string> {
   const refs = new Set<string>();
   const add = (value?: string | null) => {
@@ -90,9 +91,11 @@ export function collectReferencedMediaRefs(
   };
 
   add(userProfile?.avatarUrl);
+  add(customWallpaperUrl);
 
   for (const conv of conversations) {
     add(conv.avatarUrl);
+    add(conv.customWallpaperUrl);
     for (const msg of conv.messages) {
       add(msg.photo?.url);
       add(msg.file?.url);

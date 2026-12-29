@@ -1,22 +1,32 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Conversation, GroupMember } from '../types/messages';
-import { getContactProfile, getInitials } from '../utils/contacts';
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
+import { ChatFolder, Conversation, GroupMember } from '../types/messages';
+import { getContactProfile } from '../utils/contacts';
+import { readImageAsOptimizedBlob, saveMediaBlob } from '../utils/mediaStore';
+import { Avatar, Icon } from './Icon';
 
 interface GroupChatDialogProps {
   mode: 'create' | 'manage' | null;
   groupConversation?: Conversation | null;
   conversations: Conversation[];
+  folders: ChatFolder[];
   selfSenderId: string;
   selfDisplayName: string;
   onClose: () => void;
-  onCreateGroup: (name: string, members: GroupMember[]) => void;
-  onUpdateGroup: (conversationId: string, name: string, members: GroupMember[]) => void;
+  onCreateGroup: (name: string, members: GroupMember[], avatarUrl?: string, folderIds?: string[]) => void;
+  onUpdateGroup: (
+    conversationId: string,
+    name: string,
+    members: GroupMember[],
+    avatarUrl?: string,
+    folderIds?: string[],
+  ) => void;
 }
 
 export function GroupChatDialog({
   mode,
   groupConversation,
   conversations,
+  folders,
   selfSenderId,
   selfDisplayName,
   onClose,
@@ -24,11 +34,15 @@ export function GroupChatDialog({
   onUpdateGroup,
 }: GroupChatDialogProps) {
   const [groupName, setGroupName] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [folderIds, setFolderIds] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [customMemberName, setCustomMemberName] = useState('');
   const [extraMembers, setExtraMembers] = useState<GroupMember[]>([]);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
   const directContacts = conversations.filter((c) => !c.isGroup && !c.blocked);
 
@@ -38,6 +52,8 @@ export function GroupChatDialog({
     setCustomMemberName('');
     if (mode === 'manage' && groupConversation) {
       setGroupName(groupConversation.contactName);
+      setAvatarUrl(groupConversation.avatarUrl);
+      setFolderIds(groupConversation.folderIds ?? []);
       const existing = groupConversation.members ?? [];
       const nonSelf = existing.filter((m) => m.senderId !== selfSenderId);
       const knownIds = new Set(directContacts.map((c) => `contact-${c.id}`));
@@ -45,6 +61,8 @@ export function GroupChatDialog({
       setExtraMembers(nonSelf.filter((m) => !knownIds.has(m.senderId)));
     } else {
       setGroupName('');
+      setAvatarUrl(undefined);
+      setFolderIds([]);
       setSelectedIds([]);
       setExtraMembers([]);
     }
@@ -63,6 +81,26 @@ export function GroupChatDialog({
   }, [mode, groupConversation?.id]);
 
   if (!mode) return null;
+
+  const handleAvatarChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    setAvatarBusy(true);
+    try {
+      const blob = await readImageAsOptimizedBlob(file, 320);
+      const url = await saveMediaBlob(blob);
+      setAvatarUrl(url);
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const toggleFolder = (folderId: string) => {
+    setFolderIds((prev) =>
+      prev.includes(folderId) ? prev.filter((id) => id !== folderId) : [...prev, folderId],
+    );
+  };
 
   const toggleMember = (senderId: string) => {
     setSelectedIds((prev) =>
@@ -115,10 +153,11 @@ export function GroupChatDialog({
       return;
     }
 
+    const cleanFolders = folderIds.length > 0 ? folderIds : undefined;
     if (mode === 'manage' && groupConversation) {
-      onUpdateGroup(groupConversation.id, cleanName, allMembers);
+      onUpdateGroup(groupConversation.id, cleanName, allMembers, avatarUrl, cleanFolders);
     } else {
-      onCreateGroup(cleanName, allMembers);
+      onCreateGroup(cleanName, allMembers, avatarUrl, cleanFolders);
     }
   };
 
@@ -140,6 +179,42 @@ export function GroupChatDialog({
           </button>
         </div>
 
+        <div className="settings-profile-avatar-row">
+          <Avatar name={groupName.trim() || 'Group'} avatarUrl={avatarUrl} large />
+          <div className="settings-profile-avatar-copy">
+            <strong>Group photo</strong>
+            <span>Stored locally in IndexedDB</span>
+            <div className="avatar-upload-controls">
+              <button
+                type="button"
+                className="contact-secondary-button avatar-upload-btn"
+                onClick={() => avatarFileInputRef.current?.click()}
+                disabled={avatarBusy}
+              >
+                <Icon name="camera" size={13} />
+                <span>{avatarUrl ? 'Change photo' : 'Upload photo'}</span>
+              </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  className="contact-secondary-button avatar-upload-btn"
+                  onClick={() => setAvatarUrl(undefined)}
+                >
+                  Remove
+                </button>
+              )}
+              <input
+                ref={avatarFileInputRef}
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(event) => { void handleAvatarChange(event); }}
+                tabIndex={-1}
+              />
+            </div>
+          </div>
+        </div>
+
         <label className="modal-field">
           <span>Group name</span>
           <input
@@ -156,6 +231,29 @@ export function GroupChatDialog({
           />
         </label>
 
+        {folders.length > 0 && (
+          <div className="group-folders-section">
+            <span className="poll-creator-label">Folders</span>
+            <div className="contact-folder-chips">
+              {folders.map((folder) => {
+                const active = folderIds.includes(folder.id);
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    className={`folder-chip ${active ? 'folder-chip-active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => toggleFolder(folder.id)}
+                  >
+                    <span className="folder-dot" style={{ backgroundColor: folder.color }} aria-hidden="true" />
+                    <span>{folder.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="group-members-section">
           <span className="poll-creator-label">Select members from contacts</span>
           <div className="group-member-list">
@@ -171,7 +269,7 @@ export function GroupChatDialog({
                   aria-pressed={checked}
                   onClick={() => toggleMember(sid)}
                 >
-                  <span className="avatar switcher-avatar" aria-hidden="true">{getInitials(profile.displayName) || '?'}</span>
+                  <Avatar name={profile.displayName} avatarUrl={contact.avatarUrl} className="switcher-avatar" />
                   <span className="group-member-copy">
                     <strong>{profile.displayName}</strong>
                     <span>{profile.handle}</span>

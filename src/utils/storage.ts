@@ -7,6 +7,7 @@ import {
   Conversation,
   MessageReminder,
   MessageTemplate,
+  PasscodeConfig,
   ScheduledMessage,
   UserProfile,
 } from '../types/messages';
@@ -21,6 +22,9 @@ export const ACCENT_KEY = 'mymessages.accent.v1';
 export const DENSITY_KEY = 'mymessages.density.v1';
 export const SOUND_KEY = 'mymessages.sound.v1';
 export const WALLPAPER_KEY = 'mymessages.wallpaper.v1';
+export const CUSTOM_WALLPAPER_KEY = 'mymessages.customWallpaper.v1';
+export const HIDE_PREVIEWS_KEY = 'mymessages.hidePreviews.v1';
+export const PASSCODE_KEY = 'mymessages.passcode.v1';
 export const READ_RECEIPTS_KEY = 'mymessages.readReceipts.v1';
 export const PLAYBACK_SPEED_KEY = 'mymessages.playbackSpeed.v1';
 export const PROFILE_STORAGE_KEY = 'mymessages.profile.v1';
@@ -226,4 +230,44 @@ export function readSoundEnabled(): boolean {
   } catch {
     return true;
   }
+}
+
+export function readCustomWallpaperUrl(): string | undefined {
+  try {
+    const raw = localStorage.getItem(CUSTOM_WALLPAPER_KEY);
+    return raw && raw.trim() ? raw.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readHidePreviews(): boolean {
+  try {
+    return localStorage.getItem(HIDE_PREVIEWS_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function readPasscodeConfig(): PasscodeConfig | null {
+  try {
+    const raw = localStorage.getItem(PASSCODE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PasscodeConfig>;
+    if (
+      parsed &&
+      typeof parsed.hash === 'string' &&
+      parsed.hash.length > 0 &&
+      typeof parsed.salt === 'string' &&
+      parsed.salt.length > 0
+    ) {
+      const minutes = parsed.autoLockMinutes;
+      const validMinutes: PasscodeConfig['autoLockMinutes'] =
+        minutes === 1 || minutes === 5 || minutes === 15 || minutes === 30 ? minutes : 0;
+      return { hash: parsed.hash, salt: parsed.salt, autoLockMinutes: validMinutes };
+    }
+  } catch {
+    // Ignore invalid passcode storage.
+  }
+  return null;
 }

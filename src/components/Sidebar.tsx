@@ -25,6 +25,8 @@ interface SidebarProps {
   scheduledCount: number;
   reminderCount: number;
   theme: 'light' | 'dark';
+  hidePreviews: boolean;
+  hasPasscode: boolean;
   userProfile: UserProfile;
   mobileChatOpen: boolean;
   contactsDialogOpen: boolean;
@@ -46,6 +48,8 @@ interface SidebarProps {
   onOpenStarred: () => void;
   onOpenSettings: () => void;
   onOpenQuickSwitcher: () => void;
+  onToggleHidePreviews: () => void;
+  onLockNow: () => void;
   onRequestConfirm: (kind: 'reset-demo' | 'clear-all') => void;
 }
 
@@ -62,6 +66,8 @@ export function Sidebar({
   scheduledCount,
   reminderCount,
   theme,
+  hidePreviews,
+  hasPasscode,
   userProfile,
   mobileChatOpen,
   contactsDialogOpen,
@@ -83,6 +89,8 @@ export function Sidebar({
   onOpenStarred,
   onOpenSettings,
   onOpenQuickSwitcher,
+  onToggleHidePreviews,
+  onLockNow,
   onRequestConfirm,
 }: SidebarProps) {
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
@@ -210,6 +218,33 @@ export function Sidebar({
                 <Icon name="settings" size={14} />
                 <span>Profile &amp; settings</span>
               </button>
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={hidePreviews}
+                className="header-menu-item"
+                onClick={() => {
+                  onToggleHidePreviews();
+                  onCloseSidebarMenu();
+                }}
+              >
+                <Icon name={hidePreviews ? 'eye' : 'eyeOff'} size={14} />
+                <span>{hidePreviews ? 'Show message previews' : 'Hide message previews'}</span>
+              </button>
+              {hasPasscode && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="header-menu-item"
+                  onClick={() => {
+                    onCloseSidebarMenu();
+                    onLockNow();
+                  }}
+                >
+                  <Icon name="lock" size={14} />
+                  <span>Lock app now</span>
+                </button>
+              )}
               <PWAInstallButton compact />
               <div className="header-menu-divider" role="separator" />
               <button
@@ -399,6 +434,14 @@ export function Sidebar({
                         'Blocked · Messages paused'
                       ) : contactTyping ? (
                         'Typing...'
+                      ) : hidePreviews ? (
+                        <span className="conversation-preview-hidden">
+                          {drafts[conversation.id]?.trim() && !selected
+                            ? 'Draft hidden'
+                            : lastMessage
+                              ? 'Message hidden'
+                              : 'Start a conversation'}
+                        </span>
                       ) : drafts[conversation.id]?.trim() && !selected ? (
                         <>
                           <span className="conversation-draft-prefix">Draft: </span>
