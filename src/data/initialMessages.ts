@@ -2,12 +2,12 @@ import { ChatMessage, Conversation, Sender } from '../types/messages';
 
 export const currentUser: Sender = {
   senderId: 'self',
-  displayName: 'FM corporation',
+  displayName: 'Alex Morgan',
 };
 
 export const otherUser: Sender = {
   senderId: 'other',
-  displayName: 'Ismayil Tahmazov',
+  displayName: 'John Smith',
 };
 
 const dayAgo = new Date(Date.now() - 86400 * 1000).toISOString();
@@ -17,34 +17,27 @@ export const initialMessages: ChatMessage[] = [
     sender: currentUser,
     messageId: '1',
     sentDate: dayAgo,
-    text: 'Hello from tartu',
-    status: 'read',
-  },
-  {
-    sender: currentUser,
-    messageId: '3',
-    sentDate: dayAgo,
-    text: 'How are you ',
+    text: 'Hello from Tartu! How is the sprint wrap-up going?',
     status: 'read',
   },
   {
     sender: otherUser,
     messageId: '4',
     sentDate: dayAgo,
-    text: 'like shit',
+    text: 'Pretty smooth — I just pushed the release notes to https://docs.example.com/releases/q4-summary',
   },
   {
     sender: currentUser,
     messageId: '5',
     sentDate: dayAgo,
-    text: 'yes',
+    text: 'Awesome, I will review those before our afternoon sync.',
     status: 'read',
   },
   {
     sender: otherUser,
     messageId: '6',
     sentDate: dayAgo,
-    text: 'bye',
+    text: 'Sounds good, talk soon!',
   },
 ];
 
@@ -65,6 +58,7 @@ export const initialConversations: Conversation[] = [
     pinned: true,
     unreadCount: 0,
     archived: false,
+    folderIds: ['work', 'projects'],
     messages: initialMessages,
   },
   {
@@ -80,6 +74,7 @@ export const initialConversations: Conversation[] = [
     pinned: false,
     unreadCount: 2,
     archived: false,
+    folderIds: ['friends'],
     messages: [
       {
         sender: currentUser,
@@ -115,6 +110,7 @@ export const initialConversations: Conversation[] = [
     pinned: false,
     unreadCount: 0,
     archived: true,
+    folderIds: ['work'],
     messages: [
       {
         sender: { senderId: 'contact-elena-kask', displayName: 'Elena Kask' },
@@ -141,8 +137,9 @@ export const initialConversations: Conversation[] = [
     pinned: false,
     unreadCount: 0,
     archived: false,
+    folderIds: ['friends'],
     members: [
-      { senderId: 'self', displayName: 'FM corporation', role: 'admin' },
+      { senderId: 'self', displayName: 'Alex Morgan', role: 'admin' },
       { senderId: 'contact-alex-rivera', displayName: 'Alex Rivera', role: 'member' },
       { senderId: 'contact-elena-kask', displayName: 'Elena Kask', role: 'member' },
       { senderId: 'other', displayName: 'John Smith', role: 'member' },
@@ -169,7 +166,8 @@ export const initialConversations: Conversation[] = [
         sender: { senderId: 'contact-elena-kask', displayName: 'Elena Kask' },
         messageId: 'grp-2',
         sentDate: hourAgo,
-        text: 'I dropped the directions snippet here too:\n```txt\nMeet at 10:30 AM\nTable under Alex\n```',
+        text: 'Tagging @Alex Rivera — I dropped the directions snippet here too:\n```txt\nMeet at 10:30 AM\nTable under Alex\n```',
+        mentions: ['Alex Rivera'],
         file: {
           id: 'sample-brunch-notes',
           name: 'saturday-brunch-notes.md',

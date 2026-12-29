@@ -1,8 +1,10 @@
 import { RefObject } from 'react';
+import { formatRemainingTime } from '../data/productivity';
 import {
   ChatMessage,
   Conversation,
   FileAttachment,
+  MessageReminder,
   MessageStatus,
   PhotoAttachment,
 } from '../types/messages';
@@ -13,10 +15,11 @@ import {
   getMessageSummary,
   getReplySummary,
 } from '../utils/messageFormatting';
-import { renderRichMessageText } from '../utils/richText';
+import { extractLinksFromText, renderRichMessageText } from '../utils/richText';
 import { PlaybackSpeed } from '../utils/storage';
 import { FileAttachmentCard } from './FileAttachmentCard';
 import { Avatar, Icon } from './Icon';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { PhotoImage } from './MediaImage';
 import { PollCard } from './PollCard';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
@@ -29,6 +32,8 @@ interface MessageListProps {
   originalName?: string;
   hasNickname?: boolean;
   selfSenderId: string;
+  selfAvatarUrl?: string;
+  reminders: MessageReminder[];
   readReceiptsEnabled: boolean;
   isTyping: boolean;
   unreadMarkerId: string | null;
@@ -80,6 +85,7 @@ interface MessageListProps {
   onCopyText: (text: string) => void;
   onStartEdit: (message: ChatMessage) => void;
   onDeleteMessage: (messageId: string) => void;
+  onOpenRemindMe: (message: ChatMessage) => void;
   onScrollMessages: () => void;
   onScrollToLatest: () => void;
 }
@@ -90,6 +96,8 @@ export function MessageList({
   originalName,
   hasNickname,
   selfSenderId,
+  selfAvatarUrl,
+  reminders,
   readReceiptsEnabled,
   isTyping,
   unreadMarkerId,
@@ -141,12 +149,22 @@ export function MessageList({
   onCopyText,
   onStartEdit,
   onDeleteMessage,
+  onOpenRemindMe,
   onScrollMessages,
   onScrollToLatest,
 }: MessageListProps) {
   const pinnedMessages = conversation.messages.filter((message) => Boolean(message.pinned));
   const featuredPinnedMessage = pinnedMessages.length > 0 ? pinnedMessages[pinnedMessages.length - 1] : null;
   const selectionMode = selectedMessageIds.length > 0;
+  const mentionNames = conversation.isGroup
+    ? (conversation.members ?? []).map((member) => member.displayName)
+    : undefined;
+  const reminderByMsgId = new Map<string, MessageReminder>();
+  for (const reminder of reminders) {
+    if (reminder.conversationId === conversation.id) {
+      reminderByMsgId.set(reminder.messageId, reminder);
+    }
+  }
 
   return (
     <>
@@ -331,7 +349,7 @@ export function MessageList({
         aria-label={`Messages with ${displayName}`}
       >
         <div className="conversation-intro">
-          <Avatar name={displayName} large />
+          <Avatar name={displayName} avatarUrl={conversation.avatarUrl} large />
           <h2>{displayName}</h2>
           <p>
             {conversation.isGroup
@@ -361,6 +379,13 @@ export function MessageList({
               const isHighlighted = highlightedMessageId === message.messageId;
               const isActiveSearchMatch = chatSearchOpen && activeSearchMatchId === message.messageId;
               const senderDisplayName = conversation.isGroup ? message.sender.displayName : displayName;
+              const senderAvatar = outgoing
+                ? selfAvatarUrl
+                : conversation.isGroup
+                  ? undefined
+                  : conversation.avatarUrl;
+              const firstLink = message.text ? extractLinksFromText(message.text)[0] : undefined;
+              const activeReminder = reminderByMsgId.get(message.messageId);
               const reactionEntries = Object.entries(message.reactions ?? {}).filter(
                 ([, users]) => users.length > 0,
               );
@@ -404,7 +429,7 @@ export function MessageList({
                         {isSelected && <Icon name="check" size={11} />}
                       </button>
                     )}
-                    {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={senderDisplayName} />}</div>}
+                    {!outgoing && <div className="message-avatar-slot">{showSender && <Avatar name={senderDisplayName} avatarUrl={senderAvatar} />}</div>}
                     <div className="message-content">
                       {!outgoing && conversation.isGroup && showSender && (
                         <span className="group-sender-name">{senderDisplayName}</span>
@@ -524,9 +549,13 @@ export function MessageList({
                                   message.text,
                                   chatSearchOpen ? chatSearchQuery : '',
                                   isActiveSearchMatch,
+                                  mentionNames,
                                 )}
                               </span>
                             )
+                          )}
+                          {!isEditing && firstLink && (
+                            <LinkPreviewCard url={firstLink.url} outgoing={outgoing} />
                           )}
                         </div>
                         {!isEditing && (
@@ -648,6 +677,18 @@ export function MessageList({
                               <Icon name="checkSquare" size={14} />
                               <span>Select</span>
                             </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="header-menu-item"
+                              onClick={() => {
+                                onToggleMenu(null);
+                                onOpenRemindMe(message);
+                              }}
+                            >
+                              <Icon name="bellRing" size={14} />
+                              <span>Remind me</span>
+                            </button>
                             {outgoing && message.text && (
                               <button
                                 type="button"
@@ -708,6 +749,22 @@ export function MessageList({
                             <Icon name="star" size={10} />
                           </span>
                         )}
+                        {activeReminder && (
+                          <span
+                            className="message-reminder-badge"
+                            aria-label="Reminder set"
+                            title={activeReminder.note || 'Reminder set'}
+                          >
+                            <Icon name="bellRing" size={10} />
+                            <span>Reminder</span>
+                          </span>
+                        )}
+                        {message.expiresAt && (
+                          <span className="message-timer-badge" aria-label="Disappearing message timer" title="Disappearing message">
+                            <Icon name="timer" size={10} />
+                            <span>{formatRemainingTime(message.expiresAt)}</span>
+                          </span>
+                        )}
                         {message.editedAt && (
                           <span className="message-edited-label" aria-label="Message edited">Edited</span>
                         )}
@@ -740,7 +797,7 @@ export function MessageList({
                 aria-label={`${displayName} is typing`}
               >
                 <div className="message-avatar-slot">
-                  <Avatar name={displayName} />
+                  <Avatar name={displayName} avatarUrl={conversation.avatarUrl} />
                 </div>
                 <div className="message-content">
                   <div className="message-bubble bubble-incoming typing-bubble">

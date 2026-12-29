@@ -150,6 +150,78 @@ export async function resolveMediaUrl(refOrUrl?: string): Promise<string | undef
   return blobToDataUrl(blob);
 }
 
+export async function getMediaStorageStats(): Promise<{ count: number; totalBytes: number }> {
+  try {
+    const db = await openMediaDb();
+    return await new Promise<{ count: number; totalBytes: number }>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.openCursor();
+      let count = 0;
+      let totalBytes = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor) {
+          count += 1;
+          if (cursor.value instanceof Blob) {
+            totalBytes += cursor.value.size;
+          }
+          cursor.continue();
+        } else {
+          resolve({ count, totalBytes });
+        }
+      };
+      request.onerror = () => reject(request.error ?? new Error('Failed to inspect media store'));
+    });
+  } catch {
+    return { count: 0, totalBytes: 0 };
+  }
+}
+
+export async function cleanupOrphanedMediaBlobs(
+  referencedRefs: Set<string>,
+): Promise<{ removedCount: number; freedBytes: number }> {
+  const keepKeys = new Set<string>();
+  for (const ref of referencedRefs) {
+    if (isIdbRef(ref)) keepKeys.add(extractIdbKey(ref));
+  }
+
+  try {
+    const db = await openMediaDb();
+    return await new Promise<{ removedCount: number; freedBytes: number }>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.openCursor();
+      let removedCount = 0;
+      let freedBytes = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor) {
+          const key = String(cursor.key);
+          if (!keepKeys.has(key)) {
+            removedCount += 1;
+            if (cursor.value instanceof Blob) {
+              freedBytes += cursor.value.size;
+            }
+            const ref = `${IDB_REF_PREFIX}${key}`;
+            const cachedUrl = objectUrlCache.get(ref);
+            if (cachedUrl) {
+              try { URL.revokeObjectURL(cachedUrl); } catch { /* ignore */ }
+              objectUrlCache.delete(ref);
+            }
+            cursor.delete();
+          }
+          cursor.continue();
+        }
+      };
+      tx.oncomplete = () => resolve({ removedCount, freedBytes });
+      tx.onerror = () => reject(tx.error ?? new Error('Failed to clean up media store'));
+    });
+  } catch {
+    return { removedCount: 0, freedBytes: 0 };
+  }
+}
+
 export async function clearAllMediaBlobs(): Promise<void> {
   for (const url of objectUrlCache.values()) {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
@@ -168,7 +240,7 @@ export async function clearAllMediaBlobs(): Promise<void> {
   }
 }
 
-export async function readImageAsOptimizedBlob(file: File): Promise<Blob> {
+export async function readImageAsOptimizedBlob(file: File, maxDim = 1280): Promise<Blob> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read image file'));
@@ -179,7 +251,6 @@ export async function readImageAsOptimizedBlob(file: File): Promise<Blob> {
   return new Promise<Blob>((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1280;
       const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
       const width = Math.max(1, Math.round(img.width * scale));
       const height = Math.max(1, Math.round(img.height * scale));
@@ -221,10 +292,16 @@ async function offloadDataUrlToIdb(url?: string): Promise<string | undefined> {
 export async function exportMediaAwareData(
   conversations: Conversation[],
   scheduledMessages: ScheduledMessage[],
-): Promise<{ conversations: Conversation[]; scheduledMessages: ScheduledMessage[] }> {
+  profileAvatarUrl?: string,
+): Promise<{
+  conversations: Conversation[];
+  scheduledMessages: ScheduledMessage[];
+  profileAvatarUrl?: string;
+}> {
   const hydratedConvs = await Promise.all(
     conversations.map(async (conv) => ({
       ...conv,
+      avatarUrl: await resolveRefToDataUrl(conv.avatarUrl),
       messages: await Promise.all(
         conv.messages.map(async (msg) => {
           const photo = msg.photo
@@ -263,16 +340,28 @@ export async function exportMediaAwareData(
     })),
   );
 
-  return { conversations: hydratedConvs, scheduledMessages: hydratedScheduled };
+  const hydratedProfileAvatar = await resolveRefToDataUrl(profileAvatarUrl);
+
+  return {
+    conversations: hydratedConvs,
+    scheduledMessages: hydratedScheduled,
+    profileAvatarUrl: hydratedProfileAvatar,
+  };
 }
 
 export async function restoreMediaToIdb(
   conversations: Conversation[],
   scheduledMessages: ScheduledMessage[],
-): Promise<{ conversations: Conversation[]; scheduledMessages: ScheduledMessage[] }> {
+  profileAvatarUrl?: string,
+): Promise<{
+  conversations: Conversation[];
+  scheduledMessages: ScheduledMessage[];
+  profileAvatarUrl?: string;
+}> {
   const nextConvs = await Promise.all(
     conversations.map(async (conv) => ({
       ...conv,
+      avatarUrl: await offloadDataUrlToIdb(conv.avatarUrl),
       messages: await Promise.all(
         conv.messages.map(async (msg) => {
           const photo = msg.photo
@@ -311,5 +400,11 @@ export async function restoreMediaToIdb(
     })),
   );
 
-  return { conversations: nextConvs, scheduledMessages: nextScheduled };
+  const nextProfileAvatar = await offloadDataUrlToIdb(profileAvatarUrl);
+
+  return {
+    conversations: nextConvs,
+    scheduledMessages: nextScheduled,
+    profileAvatarUrl: nextProfileAvatar,
+  };
 }

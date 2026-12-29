@@ -1,10 +1,21 @@
 import { AccentColor, isValidAccentColor, MessageDensity } from '../data/accents';
 import { currentUser, initialConversations } from '../data/initialMessages';
+import { DEFAULT_FOLDERS, DEFAULT_TEMPLATES } from '../data/productivity';
 import { ChatWallpaperId, isValidWallpaperId } from '../data/wallpapers';
-import { Conversation, ScheduledMessage, UserProfile } from '../types/messages';
+import {
+  ChatFolder,
+  Conversation,
+  MessageReminder,
+  MessageTemplate,
+  ScheduledMessage,
+  UserProfile,
+} from '../types/messages';
 
 export const STORAGE_KEY = 'mymessages.conversations.v1';
 export const SCHEDULED_STORAGE_KEY = 'mymessages.scheduled.v1';
+export const FOLDERS_STORAGE_KEY = 'mymessages.folders.v1';
+export const TEMPLATES_STORAGE_KEY = 'mymessages.templates.v1';
+export const REMINDERS_STORAGE_KEY = 'mymessages.reminders.v1';
 export const THEME_KEY = 'mymessages.theme.v1';
 export const ACCENT_KEY = 'mymessages.accent.v1';
 export const DENSITY_KEY = 'mymessages.density.v1';
@@ -44,6 +55,76 @@ export function readScheduledMessages(): ScheduledMessage[] {
     if (Array.isArray(parsed)) return parsed as ScheduledMessage[];
   } catch {
     // Invalid storage falls back to an empty schedule queue.
+  }
+  return [];
+}
+
+export function readFolders(): ChatFolder[] {
+  try {
+    const raw = localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return DEFAULT_FOLDERS;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is ChatFolder =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as ChatFolder).id === 'string' &&
+              typeof (item as ChatFolder).name === 'string' &&
+              typeof (item as ChatFolder).color === 'string',
+          ),
+      );
+    }
+  } catch {
+    // Fall back to default folders.
+  }
+  return DEFAULT_FOLDERS;
+}
+
+export function readTemplates(): MessageTemplate[] {
+  try {
+    const raw = localStorage.getItem(TEMPLATES_STORAGE_KEY);
+    if (!raw) return DEFAULT_TEMPLATES;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is MessageTemplate =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as MessageTemplate).id === 'string' &&
+              typeof (item as MessageTemplate).title === 'string' &&
+              typeof (item as MessageTemplate).body === 'string',
+          ),
+      );
+    }
+  } catch {
+    // Fall back to default templates.
+  }
+  return DEFAULT_TEMPLATES;
+}
+
+export function readReminders(): MessageReminder[] {
+  try {
+    const raw = localStorage.getItem(REMINDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is MessageReminder =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as MessageReminder).id === 'string' &&
+              typeof (item as MessageReminder).conversationId === 'string' &&
+              typeof (item as MessageReminder).messageId === 'string' &&
+              typeof (item as MessageReminder).remindAt === 'string',
+          ),
+      );
+    }
+  } catch {
+    // Fall back to empty reminders.
   }
   return [];
 }
@@ -93,6 +174,7 @@ export function readProfile(): UserProfile {
         displayName: parsed.displayName.trim(),
         handle: typeof parsed.handle === 'string' && parsed.handle.trim() ? parsed.handle.trim() : DEFAULT_PROFILE.handle,
         statusText: typeof parsed.statusText === 'string' && parsed.statusText.trim() ? parsed.statusText.trim() : DEFAULT_PROFILE.statusText,
+        avatarUrl: typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.trim() ? parsed.avatarUrl.trim() : undefined,
       };
     }
   } catch {

@@ -3,6 +3,14 @@ import { ACCENT_PRESETS, AccentColor, MessageDensity } from '../data/accents';
 import { CHAT_WALLPAPERS, ChatWallpaperId } from '../data/wallpapers';
 import { UserProfile } from '../types/messages';
 import { FullBackupPayload, parseFullBackupJson } from '../utils/exportConversation';
+import { formatFileSize } from '../utils/fileAttachments';
+import {
+  cleanupOrphanedMediaBlobs,
+  getMediaStorageStats,
+  readImageAsOptimizedBlob,
+  saveMediaBlob,
+} from '../utils/mediaStore';
+import { Avatar, Icon } from './Icon';
 import { PWAInstallButton } from './PWAInstallBanner';
 
 interface SettingsDialogProps {
@@ -16,6 +24,7 @@ interface SettingsDialogProps {
   defaultReadReceipts: boolean;
   conversationCount: number;
   messageCount: number;
+  referencedMediaRefs: Set<string>;
   onClose: () => void;
   onSaveProfile: (profile: UserProfile) => void;
   onChangeTheme: (theme: 'light' | 'dark') => void;
@@ -39,6 +48,7 @@ export function SettingsDialog({
   defaultReadReceipts,
   conversationCount,
   messageCount,
+  referencedMediaRefs,
   onClose,
   onSaveProfile,
   onChangeTheme,
@@ -53,19 +63,32 @@ export function SettingsDialog({
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [handle, setHandle] = useState(profile.handle);
   const [statusText, setStatusText] = useState(profile.statusText);
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(profile.avatarUrl);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [pendingBackup, setPendingBackup] = useState<FullBackupPayload | null>(null);
+  const [storageStats, setStorageStats] = useState<{ count: number; totalBytes: number } | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const [cleaning, setCleaning] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setDisplayName(profile.displayName);
     setHandle(profile.handle);
     setStatusText(profile.statusText);
+    setAvatarUrl(profile.avatarUrl);
     setProfileSaved(false);
     setBackupError(null);
     setPendingBackup(null);
+    setCleanupNotice(null);
+
+    let active = true;
+    void getMediaStorageStats().then((stats) => {
+      if (active) setStorageStats(stats);
+    });
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -74,7 +97,10 @@ export function SettingsDialog({
       }
     };
     document.addEventListener('keydown', handleKeyDown, true);
-    return () => document.removeEventListener('keydown', handleKeyDown, true);
+    return () => {
+      active = false;
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [isOpen, profile, onClose]);
 
   if (!isOpen) return null;
@@ -89,9 +115,59 @@ export function SettingsDialog({
       displayName: cleanName,
       handle: normalizedHandle,
       statusText: statusText.trim() || 'Available',
+      avatarUrl,
     });
     setProfileSaved(true);
     window.setTimeout(() => setProfileSaved(false), 1800);
+  };
+
+  const handleProfileAvatarChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    setAvatarBusy(true);
+    try {
+      const blob = await readImageAsOptimizedBlob(file, 320);
+      const url = await saveMediaBlob(blob);
+      setAvatarUrl(url);
+      onSaveProfile({
+        displayName: displayName.trim() || profile.displayName,
+        handle: handle.trim() || profile.handle,
+        statusText: statusText.trim() || 'Available',
+        avatarUrl: url,
+      });
+      const stats = await getMediaStorageStats();
+      setStorageStats(stats);
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRemoveProfileAvatar = () => {
+    setAvatarUrl(undefined);
+    onSaveProfile({
+      displayName: displayName.trim() || profile.displayName,
+      handle: handle.trim() || profile.handle,
+      statusText: statusText.trim() || 'Available',
+      avatarUrl: undefined,
+    });
+  };
+
+  const handleCleanupStorage = async () => {
+    setCleaning(true);
+    setCleanupNotice(null);
+    try {
+      const result = await cleanupOrphanedMediaBlobs(referencedMediaRefs);
+      const nextStats = await getMediaStorageStats();
+      setStorageStats(nextStats);
+      setCleanupNotice(
+        result.removedCount > 0
+          ? `Removed ${result.removedCount} unused ${result.removedCount === 1 ? 'item' : 'items'} (${formatFileSize(result.freedBytes)} freed).`
+          : 'Storage is clean — no unused media blobs found.',
+      );
+    } finally {
+      setCleaning(false);
+    }
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -142,6 +218,41 @@ export function SettingsDialog({
           <div className="settings-section-head">
             <h3>Your profile</h3>
             {profileSaved && <span className="contact-saved-note">Saved</span>}
+          </div>
+          <div className="settings-profile-avatar-row">
+            <Avatar name={displayName || profile.displayName} avatarUrl={avatarUrl} large />
+            <div className="settings-profile-avatar-copy">
+              <strong>Profile photo</strong>
+              <span>Stored locally in IndexedDB</span>
+              <div className="avatar-upload-controls">
+                <button
+                  type="button"
+                  className="contact-secondary-button avatar-upload-btn"
+                  onClick={() => avatarFileInputRef.current?.click()}
+                  disabled={avatarBusy}
+                >
+                  <Icon name="camera" size={13} />
+                  <span>{avatarUrl ? 'Change photo' : 'Upload photo'}</span>
+                </button>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    className="contact-secondary-button avatar-upload-btn"
+                    onClick={handleRemoveProfileAvatar}
+                  >
+                    Remove
+                  </button>
+                )}
+                <input
+                  ref={avatarFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={(event) => { void handleProfileAvatarChange(event); }}
+                  tabIndex={-1}
+                />
+              </div>
+            </div>
           </div>
           <div className="modal-form-grid">
             <label className="modal-field">
@@ -314,6 +425,40 @@ export function SettingsDialog({
           <p className="settings-helper">
             Currently storing {conversationCount} conversations and {messageCount} messages locally in this browser.
           </p>
+          <div className="storage-meter-card">
+            <div className="storage-meter-head">
+              <span className="storage-meter-title">
+                <Icon name="database" size={14} />
+                <span>IndexedDB media storage</span>
+              </span>
+              <span className="storage-meter-value tabular-nums">
+                {storageStats
+                  ? `${storageStats.count} ${storageStats.count === 1 ? 'item' : 'items'} · ${formatFileSize(storageStats.totalBytes)}`
+                  : 'Calculating...'}
+              </span>
+            </div>
+            <div className="storage-meter-bar" aria-hidden="true">
+              <div
+                className="storage-meter-fill"
+                style={{
+                  width: `${Math.min(100, Math.max(storageStats && storageStats.totalBytes > 0 ? 4 : 0, Math.round(((storageStats?.totalBytes ?? 0) / (50 * 1024 * 1024)) * 100)))}%`,
+                }}
+              />
+            </div>
+            <div className="storage-meter-foot">
+              <span className="storage-meter-hint">
+                {cleanupNotice ?? 'Referenced photos, files, voice notes, and avatars are kept automatically.'}
+              </span>
+              <button
+                type="button"
+                className="contact-secondary-button storage-cleanup-btn"
+                onClick={() => { void handleCleanupStorage(); }}
+                disabled={cleaning}
+              >
+                {cleaning ? 'Cleaning...' : 'Clean up unused'}
+              </button>
+            </div>
+          </div>
           <div className="settings-backup-actions">
             <PWAInstallButton />
             <button type="button" className="contact-secondary-button" onClick={onExportBackup}>
@@ -373,8 +518,10 @@ export function SettingsDialog({
           <h3>Keyboard shortcuts</h3>
           <div className="shortcuts-grid">
             <div className="shortcut-item"><span>Quick switcher</span><kbd className="switcher-kbd">⌘ / Ctrl + K</kbd></div>
+            <div className="shortcut-item"><span>Global search</span><kbd className="switcher-kbd">⌘ / Ctrl + Shift + F</kbd></div>
             <div className="shortcut-item"><span>Search in chat</span><kbd className="switcher-kbd">⌘ / Ctrl + F</kbd></div>
             <div className="shortcut-item"><span>Edit last message</span><kbd className="switcher-kbd">↑ in empty box</kbd></div>
+            <div className="shortcut-item"><span>Templates</span><kbd className="switcher-kbd">/ in empty box</kbd></div>
             <div className="shortcut-item"><span>New line</span><kbd className="switcher-kbd">Shift + ↵</kbd></div>
           </div>
         </div>

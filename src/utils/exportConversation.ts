@@ -1,5 +1,13 @@
+import { AccentColor, isValidAccentColor, MessageDensity } from '../data/accents';
 import { ChatWallpaperId, isValidWallpaperId } from '../data/wallpapers';
-import { Conversation, ScheduledMessage, UserProfile } from '../types/messages';
+import {
+  ChatFolder,
+  Conversation,
+  MessageReminder,
+  MessageTemplate,
+  ScheduledMessage,
+  UserProfile,
+} from '../types/messages';
 import { getContactProfile } from './contacts';
 import { getReplySummary } from './messageFormatting';
 
@@ -214,10 +222,16 @@ export interface FullBackupPayload {
     theme: 'light' | 'dark';
     wallpaper: ChatWallpaperId;
     readReceiptsEnabled: boolean;
+    accent?: AccentColor;
+    density?: MessageDensity;
+    soundEnabled?: boolean;
   };
   conversations: Conversation[];
   scheduledMessages: ScheduledMessage[];
   drafts: Record<string, string>;
+  folders?: ChatFolder[];
+  templates?: MessageTemplate[];
+  reminders?: MessageReminder[];
 }
 
 export function downloadFullBackup(data: Omit<FullBackupPayload, 'app' | 'version' | 'exportedAt'>): void {
@@ -276,6 +290,9 @@ export function parseFullBackupJson(rawText: string): { ok: true; data: FullBack
       : 'Alex Morgan',
     handle: typeof rawProfile.handle === 'string' ? rawProfile.handle.trim() : '@alexmorgan',
     statusText: typeof rawProfile.statusText === 'string' ? rawProfile.statusText.trim() : 'Available',
+    avatarUrl: typeof rawProfile.avatarUrl === 'string' && rawProfile.avatarUrl.trim()
+      ? rawProfile.avatarUrl.trim()
+      : undefined,
   };
 
   const rawSettings = (record.settings && typeof record.settings === 'object'
@@ -288,6 +305,16 @@ export function parseFullBackupJson(rawText: string): { ok: true; data: FullBack
       : 'default';
   const readReceiptsEnabled =
     typeof rawSettings.readReceiptsEnabled === 'boolean' ? rawSettings.readReceiptsEnabled : true;
+  const accent: AccentColor | undefined =
+    typeof rawSettings.accent === 'string' && isValidAccentColor(rawSettings.accent)
+      ? rawSettings.accent
+      : undefined;
+  const density: MessageDensity | undefined =
+    rawSettings.density === 'compact' || rawSettings.density === 'comfortable'
+      ? rawSettings.density
+      : undefined;
+  const soundEnabled: boolean | undefined =
+    typeof rawSettings.soundEnabled === 'boolean' ? rawSettings.soundEnabled : undefined;
 
   const scheduledMessages: ScheduledMessage[] = Array.isArray(record.scheduledMessages)
     ? record.scheduledMessages.filter(
@@ -311,6 +338,46 @@ export function parseFullBackupJson(rawText: string): { ok: true; data: FullBack
     }
   }
 
+  const folders: ChatFolder[] | undefined = Array.isArray(record.folders)
+    ? record.folders.filter(
+        (item): item is ChatFolder =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as ChatFolder).id === 'string' &&
+              typeof (item as ChatFolder).name === 'string' &&
+              typeof (item as ChatFolder).color === 'string',
+          ),
+      )
+    : undefined;
+
+  const templates: MessageTemplate[] | undefined = Array.isArray(record.templates)
+    ? record.templates.filter(
+        (item): item is MessageTemplate =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as MessageTemplate).id === 'string' &&
+              typeof (item as MessageTemplate).title === 'string' &&
+              typeof (item as MessageTemplate).body === 'string',
+          ),
+      )
+    : undefined;
+
+  const reminders: MessageReminder[] | undefined = Array.isArray(record.reminders)
+    ? record.reminders.filter(
+        (item): item is MessageReminder =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as MessageReminder).id === 'string' &&
+              typeof (item as MessageReminder).conversationId === 'string' &&
+              typeof (item as MessageReminder).messageId === 'string' &&
+              typeof (item as MessageReminder).remindAt === 'string',
+          ),
+      )
+    : undefined;
+
   return {
     ok: true,
     data: {
@@ -318,10 +385,20 @@ export function parseFullBackupJson(rawText: string): { ok: true; data: FullBack
       version: 1,
       exportedAt: typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),
       profile,
-      settings: { theme, wallpaper, readReceiptsEnabled },
+      settings: {
+        theme,
+        wallpaper,
+        readReceiptsEnabled,
+        ...(accent ? { accent } : {}),
+        ...(density ? { density } : {}),
+        ...(typeof soundEnabled === 'boolean' ? { soundEnabled } : {}),
+      },
       conversations: validConversations,
       scheduledMessages,
       drafts,
+      ...(folders ? { folders } : {}),
+      ...(templates ? { templates } : {}),
+      ...(reminders ? { reminders } : {}),
     },
   };
 }

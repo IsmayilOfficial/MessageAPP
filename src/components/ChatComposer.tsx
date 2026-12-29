@@ -1,8 +1,10 @@
-import { ChangeEvent, ClipboardEvent, FormEvent, KeyboardEvent, RefObject } from 'react';
+import { ChangeEvent, ClipboardEvent, FormEvent, KeyboardEvent, RefObject, useEffect, useMemo, useState } from 'react';
+import { getActiveMentionQuery } from '../data/productivity';
 import { samplePhotos } from '../data/samplePhotos';
 import {
   Conversation,
   FileAttachment,
+  MessageTemplate,
   PhotoAttachment,
   ReplyReference,
   ScheduledMessage,
@@ -20,6 +22,8 @@ import { VoiceNotePlayer } from './VoiceNotePlayer';
 interface ChatComposerProps {
   conversation: Conversation;
   displayName: string;
+  selfSenderId: string;
+  templates: MessageTemplate[];
   draft: string;
   activeReplyTarget: ReplyReference | null;
   pendingPhoto: PhotoAttachment | null;
@@ -72,11 +76,14 @@ interface ChatComposerProps {
   onFinishRecording: () => void;
   onToggleVoicePlayback: (voiceId: string, durationSec: number, audioDataUrl?: string) => void;
   onCyclePlaybackSpeed: () => void;
+  onOpenTemplatesManager: () => void;
 }
 
 export function ChatComposer({
   conversation,
   displayName,
+  selfSenderId,
+  templates,
   draft,
   activeReplyTarget,
   pendingPhoto,
@@ -129,7 +136,190 @@ export function ChatComposer({
   onFinishRecording,
   onToggleVoicePlayback,
   onCyclePlaybackSpeed,
+  onOpenTemplatesManager,
 }: ChatComposerProps) {
+  const [caretPos, setCaretPos] = useState(draft.length);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templateIdx, setTemplateIdx] = useState(0);
+
+  useEffect(() => {
+    setMentionDismissed(false);
+    setTemplatesOpen(false);
+    setMentionIdx(0);
+    setTemplateIdx(0);
+  }, [conversation.id]);
+
+  const mentionMatch = useMemo(() => {
+    if (!conversation.isGroup || isRecording || mentionDismissed) return null;
+    return getActiveMentionQuery(draft, caretPos);
+  }, [conversation.isGroup, isRecording, mentionDismissed, draft, caretPos]);
+
+  const mentionCandidates = useMemo(() => {
+    if (!mentionMatch || !conversation.isGroup) return [];
+    const q = mentionMatch.query.toLowerCase();
+    return (conversation.members ?? []).filter(
+      (member) =>
+        member.senderId !== selfSenderId &&
+        member.displayName.toLowerCase().includes(q),
+    );
+  }, [mentionMatch, conversation.isGroup, conversation.members, selfSenderId]);
+
+  const slashQuery = useMemo(() => {
+    if (isRecording || !draft.startsWith('/')) return null;
+    const firstSpace = draft.indexOf(' ');
+    if (firstSpace !== -1 && firstSpace < caretPos) return null;
+    return draft.slice(1).trim().toLowerCase();
+  }, [draft, caretPos, isRecording]);
+
+  const showTemplatesPopover = templatesOpen || slashQuery !== null;
+
+  const filteredTemplates = useMemo(() => {
+    if (!showTemplatesPopover) return [];
+    const q = slashQuery ?? '';
+    if (!q) return templates;
+    return templates.filter(
+      (tpl) =>
+        tpl.title.toLowerCase().includes(q) ||
+        tpl.body.toLowerCase().includes(q),
+    );
+  }, [showTemplatesPopover, slashQuery, templates]);
+
+  useEffect(() => {
+    setMentionIdx(0);
+  }, [mentionMatch?.query]);
+
+  useEffect(() => {
+    setTemplateIdx(0);
+  }, [slashQuery, templatesOpen]);
+
+  const applyFormat = (prefix: string, suffix: string, placeholder: string) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const selected = draft.slice(start, end);
+    const inner = selected || placeholder;
+    const nextValue = `${draft.slice(0, start)}${prefix}${inner}${suffix}${draft.slice(end)}`;
+    onChangeDraft(nextValue);
+    window.requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const selStart = start + prefix.length;
+      const selEnd = selStart + inner.length;
+      el.setSelectionRange(selStart, selEnd);
+      setCaretPos(selEnd);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    });
+  };
+
+  const insertMention = (memberName: string) => {
+    if (!mentionMatch) return;
+    const before = draft.slice(0, mentionMatch.start);
+    const after = draft.slice(caretPos);
+    const insertion = `@${memberName} `;
+    const nextValue = `${before}${insertion}${after}`;
+    onChangeDraft(nextValue);
+    setMentionDismissed(false);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      const nextCaret = before.length + insertion.length;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+      setCaretPos(nextCaret);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    });
+  };
+
+  const triggerMentionButton = () => {
+    const el = inputRef.current;
+    const pos = el?.selectionStart ?? draft.length;
+    const prevChar = pos > 0 ? draft[pos - 1] : '';
+    const spacer = prevChar && !/\s/.test(prevChar) ? ' @' : '@';
+    const nextValue = `${draft.slice(0, pos)}${spacer}${draft.slice(pos)}`;
+    setMentionDismissed(false);
+    setTemplatesOpen(false);
+    onChangeDraft(nextValue);
+    window.requestAnimationFrame(() => {
+      if (!el) return;
+      const nextCaret = pos + spacer.length;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+      setCaretPos(nextCaret);
+    });
+  };
+
+  const insertTemplate = (body: string) => {
+    const nextValue = slashQuery !== null ? body : draft.trim() ? `${draft.trimEnd()} ${body}` : body;
+    onChangeDraft(nextValue);
+    setTemplatesOpen(false);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextValue.length, nextValue.length);
+      setCaretPos(nextValue.length);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    });
+  };
+
+  const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionCandidates.length > 0 && mentionMatch) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setMentionIdx((prev) => (prev + 1) % mentionCandidates.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setMentionIdx((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        const chosen = mentionCandidates[Math.min(mentionIdx, mentionCandidates.length - 1)];
+        if (chosen) insertMention(chosen.displayName);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMentionDismissed(true);
+        return;
+      }
+    }
+
+    if (showTemplatesPopover && filteredTemplates.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setTemplateIdx((prev) => (prev + 1) % filteredTemplates.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setTemplateIdx((prev) => (prev - 1 + filteredTemplates.length) % filteredTemplates.length);
+        return;
+      }
+      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+        event.preventDefault();
+        const chosen = filteredTemplates[Math.min(templateIdx, filteredTemplates.length - 1)];
+        if (chosen) insertTemplate(chosen.body);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setTemplatesOpen(false);
+        if (slashQuery !== null) onChangeDraft('');
+        return;
+      }
+    }
+
+    onKeyDown(event);
+  };
+
   if (conversation.blocked) {
     return (
       <div className="composer">
@@ -156,6 +346,77 @@ export function ChatComposer({
       {emojiPickerOpen && (
         <div data-emoji-scope>
           <EmojiPickerPopover onSelect={onInsertEmoji} onClose={onCloseEmojiPicker} />
+        </div>
+      )}
+
+      {mentionCandidates.length > 0 && mentionMatch && (
+        <div className="mention-popover" role="listbox" aria-label="Mention a group member">
+          {mentionCandidates.map((member, idx) => {
+            const active = idx === Math.min(mentionIdx, mentionCandidates.length - 1);
+            return (
+              <button
+                key={member.senderId}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`mention-option ${active ? 'mention-option-active' : ''}`}
+                onMouseEnter={() => setMentionIdx(idx)}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  insertMention(member.displayName);
+                }}
+              >
+                <span className="mention-at-badge" aria-hidden="true">@</span>
+                <span>{member.displayName}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {showTemplatesPopover && (
+        <div className="template-popover" role="dialog" aria-label="Quick-reply templates">
+          <div className="template-popover-header">
+            <span>Quick-reply templates</span>
+            <button
+              type="button"
+              className="wallpaper-reset-btn"
+              onClick={() => {
+                setTemplatesOpen(false);
+                onOpenTemplatesManager();
+              }}
+            >
+              Manage
+            </button>
+          </div>
+          {filteredTemplates.length > 0 ? (
+            <div className="template-popover-list" role="listbox" aria-label="Saved templates">
+              {filteredTemplates.map((tpl, idx) => {
+                const active = idx === Math.min(templateIdx, filteredTemplates.length - 1);
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`template-popover-item ${active ? 'template-popover-item-active' : ''}`}
+                    onMouseEnter={() => setTemplateIdx(idx)}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      insertTemplate(tpl.body);
+                    }}
+                  >
+                    <strong>{tpl.title}</strong>
+                    <span>{tpl.body}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="template-popover-empty">
+              No matching templates. Click Manage to create one.
+            </div>
+          )}
         </div>
       )}
 
@@ -449,24 +710,91 @@ export function ChatComposer({
             </button>
           </div>
         ) : (
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={draft}
-            onChange={(event) => {
-              onChangeDraft(event.target.value);
-              event.target.style.height = 'auto';
-              event.target.style.height = `${Math.min(event.target.scrollHeight, 132)}px`;
-            }}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            placeholder={
-              pendingPhoto || pendingFile || pendingVoiceNote
-                ? 'Add a caption...'
-                : 'Write a message... (*italic* **bold** `code`)'
-            }
-            aria-label="Write a message"
-          />
+          <>
+            <div className="composer-format-bar" role="toolbar" aria-label="Text formatting">
+              <button
+                type="button"
+                className="composer-format-btn"
+                onClick={() => applyFormat('**', '**', 'bold')}
+                title="Bold (**text**)"
+                aria-label="Bold"
+              >
+                <Icon name="bold" size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                onClick={() => applyFormat('*', '*', 'italic')}
+                title="Italic (*text*)"
+                aria-label="Italic"
+              >
+                <Icon name="italic" size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                onClick={() => applyFormat('`', '`', 'code')}
+                title="Inline code (`code`)"
+                aria-label="Inline code"
+              >
+                <Icon name="code" size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                onClick={() => applyFormat('```\n', '\n```', 'code block')}
+                title="Code block (```)"
+                aria-label="Code block"
+              >
+                <Icon name="codeBlock" size={13} />
+              </button>
+              {conversation.isGroup && (
+                <button
+                  type="button"
+                  className="composer-format-btn"
+                  onClick={triggerMentionButton}
+                  title="Mention a member (@)"
+                  aria-label="Mention member"
+                >
+                  <Icon name="atSign" size={13} />
+                </button>
+              )}
+              <span className="composer-format-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className={`composer-format-btn ${showTemplatesPopover ? 'composer-format-btn-active' : ''}`}
+                onClick={() => setTemplatesOpen((open) => !open)}
+                title="Quick-reply templates (or type /)"
+                aria-label="Quick-reply templates"
+                aria-expanded={showTemplatesPopover}
+              >
+                <Icon name="zap" size={13} />
+                <span className="composer-format-label">Templates</span>
+              </button>
+            </div>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={draft}
+              onChange={(event) => {
+                setMentionDismissed(false);
+                setCaretPos(event.target.selectionStart ?? event.target.value.length);
+                onChangeDraft(event.target.value);
+                event.target.style.height = 'auto';
+                event.target.style.height = `${Math.min(event.target.scrollHeight, 132)}px`;
+              }}
+              onClick={(event) => setCaretPos(event.currentTarget.selectionStart ?? draft.length)}
+              onKeyUp={(event) => setCaretPos(event.currentTarget.selectionStart ?? draft.length)}
+              onKeyDown={handleTextareaKeyDown}
+              onPaste={onPaste}
+              placeholder={
+                pendingPhoto || pendingFile || pendingVoiceNote
+                  ? 'Add a caption...'
+                  : 'Write a message... (type / for templates)'
+              }
+              aria-label="Write a message"
+            />
+          </>
         )}
 
         <div className="composer-bottom">

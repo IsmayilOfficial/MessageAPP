@@ -72,6 +72,8 @@ export interface ChatMessage {
   replyTo?: ReplyReference;
   editedAt?: string;
   forwarded?: boolean;
+  expiresAt?: string;
+  mentions?: string[];
 }
 
 export interface ScheduledMessage {
@@ -85,18 +87,43 @@ export interface ScheduledMessage {
   createdAt: string;
 }
 
+export interface ChatFolder {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface MessageTemplate {
+  id: string;
+  title: string;
+  body: string;
+}
+
+export interface MessageReminder {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  remindAt: string;
+  note?: string;
+  createdAt: string;
+}
+
+export type DisappearingDurationSec = 0 | 60 | 300 | 3600 | 86400 | 604800;
+
 export type ConversationFilter = 'all' | 'unread' | 'pinned' | 'archived';
 
 export interface UserProfile {
   displayName: string;
   handle: string;
   statusText: string;
+  avatarUrl?: string;
 }
 
 export interface Conversation {
   id: string;
   contactName: string;
   nickname?: string;
+  avatarUrl?: string;
   blocked?: boolean;
   contactHandle?: string;
   contactEmail?: string;
@@ -114,4 +141,6 @@ export interface Conversation {
   wallpaper?: string;
   isGroup?: boolean;
   members?: GroupMember[];
+  folderIds?: string[];
+  disappearingDurationSec?: DisappearingDurationSec;
 }

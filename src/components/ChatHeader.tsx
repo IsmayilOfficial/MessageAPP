@@ -1,5 +1,6 @@
+import { DISAPPEARING_OPTIONS, formatDisappearingShort } from '../data/productivity';
 import { CHAT_WALLPAPERS, ChatWallpaperId } from '../data/wallpapers';
-import { Conversation } from '../types/messages';
+import { Conversation, DisappearingDurationSec } from '../types/messages';
 import { ContactProfile } from '../utils/contacts';
 import { downloadConversationExport } from '../utils/exportConversation';
 import { Avatar, Icon } from './Icon';
@@ -39,6 +40,9 @@ interface ChatHeaderProps {
   onToggleBlock: () => void;
   onClearMessages: () => void;
   onDeleteChat: () => void;
+  onChangeDisappearingDuration: (duration: DisappearingDurationSec) => void;
+  onOpenFolders: () => void;
+  onOpenScheduledManager: () => void;
 }
 
 export function ChatHeader({
@@ -76,7 +80,11 @@ export function ChatHeader({
   onToggleBlock,
   onClearMessages,
   onDeleteChat,
+  onChangeDisappearingDuration,
+  onOpenFolders,
+  onOpenScheduledManager,
 }: ChatHeaderProps) {
+  const timerShort = formatDisappearingShort(conversation.disappearingDurationSec);
   return (
     <header className="chat-header">
       <button
@@ -98,7 +106,7 @@ export function ChatHeader({
         }
         title={conversation.isGroup ? 'Manage group & members' : 'View contact details'}
       >
-        <Avatar name={displayName} />
+        <Avatar name={displayName} avatarUrl={conversation.avatarUrl} />
         <div className="chat-header-copy">
           <h1>{displayName}</h1>
           <p>
@@ -117,11 +125,18 @@ export function ChatHeader({
                         : profile?.hasNickname
                           ? `${profile.originalName} · Conversation`
                           : 'Conversation'}
+              {!conversation.blocked && timerShort ? ` · ${timerShort} timer` : ''}
             </span>
           </p>
         </div>
       </button>
       <div className="chat-header-actions" data-header-menu-scope>
+        {timerShort && (
+          <span className="header-timer-badge" title={`Disappearing messages: ${timerShort}`}>
+            <Icon name="timer" size={12} />
+            <span>{timerShort}</span>
+          </span>
+        )}
         <span className="local-badge">LOCAL CHAT</span>
         <button
           type="button"
@@ -341,6 +356,52 @@ export function ChatHeader({
               <span className={`menu-switch ${readReceiptsEnabled ? 'menu-switch-on' : ''}`} aria-hidden="true">
                 <span className="menu-switch-thumb" />
               </span>
+            </button>
+            <div className="header-menu-timer-section" role="group" aria-label="Disappearing messages">
+              <div className="header-menu-timer-head">
+                <Icon name="timer" size={13} />
+                <span>Disappearing messages</span>
+              </div>
+              <div className="header-menu-timer-grid">
+                {DISAPPEARING_OPTIONS.map((opt) => {
+                  const selected = (conversation.disappearingDurationSec ?? 0) === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`header-timer-chip ${selected ? 'header-timer-chip-active' : ''}`}
+                      onClick={() => onChangeDisappearingDuration(opt.value)}
+                      aria-pressed={selected}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              className="header-menu-item"
+              onClick={() => {
+                onCloseHeaderMenu();
+                onOpenFolders();
+              }}
+            >
+              <Icon name="folder" size={14} />
+              <span>Folders</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="header-menu-item"
+              onClick={() => {
+                onCloseHeaderMenu();
+                onOpenScheduledManager();
+              }}
+            >
+              <Icon name="clock" size={14} />
+              <span>Scheduled &amp; reminders</span>
             </button>
             <div className="header-menu-divider" role="separator" />
             <button

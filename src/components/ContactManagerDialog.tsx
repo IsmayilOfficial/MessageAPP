@@ -1,17 +1,22 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { Conversation } from '../types/messages';
-import { getContactProfile, getInitials } from '../utils/contacts';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChatFolder, Conversation } from '../types/messages';
+import { getContactProfile } from '../utils/contacts';
+import { readImageAsOptimizedBlob, saveMediaBlob } from '../utils/mediaStore';
+import { Avatar, Icon } from './Icon';
 
 type ContactDirectoryFilter = 'all' | 'active' | 'blocked';
 
 interface ContactManagerDialogProps {
   isOpen: boolean;
   conversations: Conversation[];
+  folders: ChatFolder[];
   selectedContactId: string | null;
   onSelectContact: (id: string) => void;
   onClose: () => void;
   onUpdateNickname: (id: string, nickname: string) => void;
   onUpdatePrivateNotes: (id: string, notes: string) => void;
+  onUpdateAvatar: (id: string, avatarUrl?: string) => void;
+  onToggleFolder: (conversationId: string, folderId: string) => void;
   onToggleBlock: (id: string) => void;
   onOpenChat: (id: string) => void;
   onCreateContact: () => void;
@@ -78,11 +83,14 @@ function DialogIcon({
 export function ContactManagerDialog({
   isOpen,
   conversations,
+  folders,
   selectedContactId,
   onSelectContact,
   onClose,
   onUpdateNickname,
   onUpdatePrivateNotes,
+  onUpdateAvatar,
+  onToggleFolder,
   onToggleBlock,
   onOpenChat,
   onCreateContact,
@@ -94,7 +102,9 @@ export function ContactManagerDialog({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
   const [notesSavedNotice, setNotesSavedNotice] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const savedTimerRef = useRef<number | null>(null);
   const notesTimerRef = useRef<number | null>(null);
 
@@ -215,6 +225,23 @@ export function ContactManagerDialog({
     if (currentNotes) {
       onUpdatePrivateNotes(activeContact.id, '');
       showNotesFeedback('Notes cleared');
+    }
+  };
+
+  const handleAvatarFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !file.type.startsWith('image/') || !activeContact) return;
+    setAvatarBusy(true);
+    try {
+      const blob = await readImageAsOptimizedBlob(file, 320);
+      const url = await saveMediaBlob(blob);
+      onUpdateAvatar(activeContact.id, url);
+      showSavedFeedback('Avatar updated');
+    } catch {
+      showSavedFeedback('Could not update photo');
+    } finally {
+      setAvatarBusy(false);
     }
   };
 
@@ -350,9 +377,11 @@ export function ContactManagerDialog({
                       className={`contact-row ${selected ? 'contact-row-active' : ''}`}
                       onClick={() => onSelectContact(conversation.id)}
                     >
-                      <div className={`avatar ${conversation.blocked ? 'avatar-blocked' : ''}`} aria-hidden="true">
-                        {getInitials(profile.displayName) || '?'}
-                      </div>
+                      <Avatar
+                        name={profile.displayName}
+                        avatarUrl={conversation.avatarUrl}
+                        className={conversation.blocked ? 'avatar-blocked' : ''}
+                      />
                       <span className="contact-row-copy">
                         <span className="contact-row-top">
                           <strong>{profile.displayName}</strong>
@@ -414,8 +443,45 @@ export function ContactManagerDialog({
             {activeContact && activeProfile ? (
               <div className="contact-detail-scroll">
                 <div className="contact-detail-hero">
-                  <div className={`avatar avatar-large ${activeContact.blocked ? 'avatar-blocked' : ''}`}>
-                    {getInitials(activeProfile.displayName) || '?'}
+                  <div className="avatar-upload-stack">
+                    <Avatar
+                      name={activeProfile.displayName}
+                      avatarUrl={activeContact.avatarUrl}
+                      large
+                      className={activeContact.blocked ? 'avatar-blocked' : ''}
+                    />
+                    <div className="avatar-upload-controls">
+                      <button
+                        type="button"
+                        className="avatar-mini-btn"
+                        onClick={() => avatarInputRef.current?.click()}
+                        disabled={avatarBusy}
+                        aria-label="Upload contact photo"
+                        title="Upload custom photo"
+                      >
+                        <Icon name="camera" size={12} />
+                        <span>{activeContact.avatarUrl ? 'Change' : 'Photo'}</span>
+                      </button>
+                      {activeContact.avatarUrl && (
+                        <button
+                          type="button"
+                          className="avatar-mini-btn avatar-mini-btn-muted"
+                          onClick={() => onUpdateAvatar(activeContact.id, undefined)}
+                          aria-label="Remove contact photo"
+                          title="Remove photo"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(event) => { void handleAvatarFileChange(event); }}
+                        tabIndex={-1}
+                      />
+                    </div>
                   </div>
                   <div className="contact-detail-identity">
                     <h3>{activeProfile.displayName}</h3>
@@ -476,6 +542,31 @@ export function ContactManagerDialog({
                     Displayed across your conversation list and chat header instead of {activeProfile.originalName}.
                   </p>
                 </div>
+
+                {folders.length > 0 && (
+                  <div className="contact-detail-section">
+                    <div className="contact-section-header">
+                      <span>Folders</span>
+                    </div>
+                    <div className="contact-folder-chips">
+                      {folders.map((folder) => {
+                        const active = (activeContact.folderIds ?? []).includes(folder.id);
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            className={`folder-chip ${active ? 'folder-chip-active' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => onToggleFolder(activeContact.id, folder.id)}
+                          >
+                            <span className="folder-dot" style={{ backgroundColor: folder.color }} aria-hidden="true" />
+                            <span>{folder.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="contact-detail-section">
                   <h4>Contact details</h4>

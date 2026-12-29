@@ -2,6 +2,7 @@ import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Conversation } from '../types/messages';
 import { getContactProfile, getInitials } from '../utils/contacts';
 import { getMessageSummary } from '../utils/messageFormatting';
+import { Avatar } from './Icon';
 
 interface SwitcherItem {
   key: string;
@@ -12,6 +13,7 @@ interface SwitcherItem {
   subtitle: string;
   meta: string;
   initials: string;
+  avatarUrl?: string;
 }
 
 interface QuickSwitcherModalProps {
@@ -21,6 +23,7 @@ interface QuickSwitcherModalProps {
   drafts: Record<string, string>;
   onClose: () => void;
   onSelectConversation: (conversationId: string, messageId?: string) => void;
+  onOpenGlobalSearch: () => void;
 }
 
 export function QuickSwitcherModal({
@@ -30,6 +33,7 @@ export function QuickSwitcherModal({
   drafts,
   onClose,
   onSelectConversation,
+  onOpenGlobalSearch,
 }: QuickSwitcherModalProps) {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -71,6 +75,7 @@ export function QuickSwitcherModal({
               : 'No messages yet',
           meta: metaParts.join(' · ') || profile.handle,
           initials: getInitials(profile.displayName) || '?',
+          avatarUrl: conversation.avatarUrl,
         });
       }
 
@@ -88,6 +93,7 @@ export function QuickSwitcherModal({
               subtitle: message.text,
               meta: 'Message match',
               initials: getInitials(profile.displayName) || '?',
+              avatarUrl: conversation.avatarUrl,
             });
             count += 1;
           }
@@ -186,7 +192,7 @@ export function QuickSwitcherModal({
                     onClose();
                   }}
                 >
-                  <span className="avatar switcher-avatar" aria-hidden="true">{item.initials}</span>
+                  <Avatar name={item.title} avatarUrl={item.avatarUrl} className="switcher-avatar" />
                   <span className="switcher-item-copy">
                     <span className="switcher-item-top">
                       <strong>{item.title}</strong>
@@ -207,7 +213,16 @@ export function QuickSwitcherModal({
         <div className="switcher-footer">
           <span><kbd className="switcher-kbd">↑↓</kbd> navigate</span>
           <span><kbd className="switcher-kbd">↵</kbd> open</span>
-          <span><kbd className="switcher-kbd">Esc</kbd> close</span>
+          <button
+            type="button"
+            className="switcher-global-btn"
+            onClick={() => {
+              onClose();
+              onOpenGlobalSearch();
+            }}
+          >
+            Search files &amp; links →
+          </button>
         </div>
       </div>
     </div>

@@ -8,9 +8,24 @@ export interface ExtractedLink {
 }
 
 const URL_PATTERN = /(https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)/gi;
-const INLINE_TOKEN_PATTERN =
-  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|(?<!\*)\*[^*\n]+?\*(?!\*)|https?:\/\/[^\s<>()]+|www\.[^\s<>()]+)/gi;
 const FENCED_CODE_PATTERN = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildInlinePattern(mentionNames?: string[]): RegExp {
+  const cleanMentions = (mentionNames ?? [])
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((name) => `@${escapeRegex(name)}`);
+  const mentionAlternatives = [...cleanMentions, '@[A-Za-z0-9_.-]+'].join('|');
+  return new RegExp(
+    `(\`[^\`\\n]+\`|\\*\\*[^*\\n]+?\\*\\*|(?<!\\*)\\*[^*\\n]+?\\*(?!\\*)|https?:\\/\\/[^\\s<>()]+|www\\.[^\\s<>()]+|${mentionAlternatives})`,
+    'gi',
+  );
+}
 
 function splitTrailingPunctuation(raw: string): { core: string; trailing: string } {
   let core = raw;
@@ -85,15 +100,16 @@ function renderInlineSegment(
   searchQuery: string,
   isActiveSearchMatch: boolean,
   keyPrefix: string,
+  mentionNames?: string[],
 ): ReactNode {
   if (!text) return null;
   const nodes: ReactNode[] = [];
-  INLINE_TOKEN_PATTERN.lastIndex = 0;
+  const pattern = buildInlinePattern(mentionNames);
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let tokenIdx = 0;
 
-  while ((match = INLINE_TOKEN_PATTERN.exec(text)) !== null) {
+  while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) {
       const plain = text.slice(lastIndex, match.index);
       nodes.push(
@@ -125,6 +141,21 @@ function renderInlineSegment(
           {renderWithSearch(content, searchQuery, isActiveSearchMatch, `${keyPrefix}-em-${tokenIdx}`)}
         </em>,
       );
+    } else if (token.startsWith('@')) {
+      const prevChar = match.index > 0 ? text[match.index - 1] : '';
+      if (prevChar && /[A-Za-z0-9._-]/.test(prevChar)) {
+        nodes.push(
+          <Fragment key={`${keyPrefix}-email-${tokenIdx}`}>
+            {renderWithSearch(token, searchQuery, isActiveSearchMatch, `${keyPrefix}-email-${tokenIdx}`)}
+          </Fragment>,
+        );
+      } else {
+        nodes.push(
+          <span key={`${keyPrefix}-mention-${tokenIdx}`} className="message-mention">
+            {renderWithSearch(token, searchQuery, isActiveSearchMatch, `${keyPrefix}-mention-${tokenIdx}`)}
+          </span>,
+        );
+      }
     } else {
       const { core, trailing } = splitTrailingPunctuation(token);
       const safeUrl = normalizeSafeUrl(core);
@@ -172,6 +203,7 @@ export function renderRichMessageText(
   text: string,
   searchQuery: string,
   isActiveSearchMatch: boolean,
+  mentionNames?: string[],
 ): ReactNode {
   if (!text) return null;
 
@@ -186,9 +218,9 @@ export function renderRichMessageText(
       const before = text.slice(lastIndex, match.index).replace(/\n$/, '');
       if (before) {
         parts.push(
-          <Fragment key={`seg-${blockIdx}`}>
-            {renderInlineSegment(before, searchQuery, isActiveSearchMatch, `seg-${blockIdx}`)}
-          </Fragment>,
+          <span key={`seg-${blockIdx}`} className="message-rich-inline">
+            {renderInlineSegment(before, searchQuery, isActiveSearchMatch, `seg-${blockIdx}`, mentionNames)}
+          </span>,
         );
       }
     }
@@ -200,16 +232,16 @@ export function renderRichMessageText(
   }
 
   if (blockIdx === 0) {
-    return renderInlineSegment(text, searchQuery, isActiveSearchMatch, 'inline');
+    return renderInlineSegment(text, searchQuery, isActiveSearchMatch, 'inline', mentionNames);
   }
 
   if (lastIndex < text.length) {
     const after = text.slice(lastIndex).replace(/^\n/, '');
     if (after) {
       parts.push(
-        <Fragment key={`seg-after`}>
-          {renderInlineSegment(after, searchQuery, isActiveSearchMatch, 'seg-after')}
-        </Fragment>,
+        <span key="seg-after" className="message-rich-inline">
+          {renderInlineSegment(after, searchQuery, isActiveSearchMatch, 'seg-after', mentionNames)}
+        </span>,
       );
     }
   }

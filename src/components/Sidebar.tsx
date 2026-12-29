@@ -1,4 +1,4 @@
-import { Conversation, ConversationFilter, UserProfile } from '../types/messages';
+import { ChatFolder, Conversation, ConversationFilter, UserProfile } from '../types/messages';
 import { getContactDisplayName } from '../utils/contacts';
 import { formatListTime } from '../utils/dateFormatting';
 import { formatDurationLabel, getMessageSummary } from '../utils/messageFormatting';
@@ -20,6 +20,10 @@ interface SidebarProps {
   typingByConversation: Record<string, boolean>;
   query: string;
   conversationFilter: ConversationFilter;
+  folders: ChatFolder[];
+  activeFolderId: string | null;
+  scheduledCount: number;
+  reminderCount: number;
   theme: 'light' | 'dark';
   userProfile: UserProfile;
   mobileChatOpen: boolean;
@@ -28,6 +32,11 @@ interface SidebarProps {
   onSelectConversation: (id: string) => void;
   onChangeQuery: (query: string) => void;
   onChangeFilter: (filter: ConversationFilter) => void;
+  onSelectFolder: (folderId: string | null) => void;
+  onOpenFolders: () => void;
+  onOpenGlobalSearch: () => void;
+  onOpenScheduledManager: () => void;
+  onOpenTemplates: () => void;
   onToggleTheme: () => void;
   onOpenContacts: () => void;
   onToggleSidebarMenu: () => void;
@@ -48,6 +57,10 @@ export function Sidebar({
   typingByConversation,
   query,
   conversationFilter,
+  folders,
+  activeFolderId,
+  scheduledCount,
+  reminderCount,
   theme,
   userProfile,
   mobileChatOpen,
@@ -56,6 +69,11 @@ export function Sidebar({
   onSelectConversation,
   onChangeQuery,
   onChangeFilter,
+  onSelectFolder,
+  onOpenFolders,
+  onOpenGlobalSearch,
+  onOpenScheduledManager,
+  onOpenTemplates,
   onToggleTheme,
   onOpenContacts,
   onToggleSidebarMenu,
@@ -67,6 +85,8 @@ export function Sidebar({
   onOpenQuickSwitcher,
   onRequestConfirm,
 }: SidebarProps) {
+  const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+  const totalQueued = scheduledCount + reminderCount;
   return (
     <aside className={`sidebar ${mobileChatOpen ? 'sidebar-hidden-mobile' : ''}`}>
       <div className="brand-row">
@@ -114,6 +134,57 @@ export function Sidebar({
               >
                 <Icon name="users" size={14} />
                 <span>New group chat</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  onCloseSidebarMenu();
+                  onOpenGlobalSearch();
+                }}
+              >
+                <Icon name="search" size={14} />
+                <span>Global search</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  onCloseSidebarMenu();
+                  onOpenFolders();
+                }}
+              >
+                <Icon name="folder" size={14} />
+                <span>Manage folders</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  onCloseSidebarMenu();
+                  onOpenScheduledManager();
+                }}
+              >
+                <Icon name="clock" size={14} />
+                <span className="menu-item-row">
+                  <span>Scheduled &amp; reminders</span>
+                  {totalQueued > 0 && <span className="menu-count-badge tabular-nums">{totalQueued}</span>}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="header-menu-item"
+                onClick={() => {
+                  onCloseSidebarMenu();
+                  onOpenTemplates();
+                }}
+              >
+                <Icon name="zap" size={14} />
+                <span>Quick-reply templates</span>
               </button>
               <button
                 type="button"
@@ -226,6 +297,43 @@ export function Sidebar({
         })}
       </div>
 
+      {folders.length > 0 && (
+        <div className="folder-chip-bar" role="group" aria-label="Filter by folder">
+          <button
+            type="button"
+            className={`folder-chip ${activeFolderId === null ? 'folder-chip-active' : ''}`}
+            onClick={() => onSelectFolder(null)}
+            aria-pressed={activeFolderId === null}
+          >
+            All
+          </button>
+          {folders.map((folder) => {
+            const active = activeFolderId === folder.id;
+            return (
+              <button
+                key={folder.id}
+                type="button"
+                className={`folder-chip ${active ? 'folder-chip-active' : ''}`}
+                onClick={() => onSelectFolder(active ? null : folder.id)}
+                aria-pressed={active}
+              >
+                <span className="folder-dot" style={{ backgroundColor: folder.color }} aria-hidden="true" />
+                <span>{folder.name}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="folder-chip folder-chip-add"
+            onClick={onOpenFolders}
+            aria-label="Manage chat folders"
+            title="Manage folders"
+          >
+            <Icon name="plus" size={12} />
+          </button>
+        </div>
+      )}
+
       <div className="conversation-list">
         {filteredConversations.length ? (
           filteredConversations.map((conversation) => {
@@ -242,11 +350,27 @@ export function Sidebar({
                 className={`conversation-item ${selected ? 'conversation-active' : ''}`}
                 onClick={() => onSelectConversation(conversation.id)}
               >
-                <Avatar name={displayName} />
+                <Avatar name={displayName} avatarUrl={conversation.avatarUrl} />
                 <span className="conversation-copy">
                   <span className="conversation-topline">
                     <span className="conversation-title-group">
                       <strong>{displayName}</strong>
+                      {(conversation.folderIds ?? []).length > 0 && (
+                        <span className="folder-dot-row" aria-hidden="true">
+                          {(conversation.folderIds ?? []).slice(0, 3).map((fid) => {
+                            const folder = folderById.get(fid);
+                            if (!folder) return null;
+                            return (
+                              <span
+                                key={fid}
+                                className="folder-dot"
+                                style={{ backgroundColor: folder.color }}
+                                title={folder.name}
+                              />
+                            );
+                          })}
+                        </span>
+                      )}
                       {conversation.pinned && (
                         <span className="conversation-pin-icon" title="Pinned" aria-label="Pinned">
                           <Icon name="pin" size={11} />
@@ -333,7 +457,7 @@ export function Sidebar({
         aria-label="Open profile and settings"
         title="Profile & settings"
       >
-        <Avatar name={userProfile.displayName} />
+        <Avatar name={userProfile.displayName} avatarUrl={userProfile.avatarUrl} />
         <div className="profile-copy">
           <strong>{userProfile.displayName}</strong>
           <span>{userProfile.statusText}</span>

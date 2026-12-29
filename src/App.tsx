@@ -4,7 +4,9 @@ import { ChatHeader } from './components/ChatHeader';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ContactManagerDialog } from './components/ContactManagerDialog';
 import { FilePreviewModal } from './components/FilePreviewModal';
+import { FoldersModal } from './components/FoldersModal';
 import { ForwardMessageDialog } from './components/ForwardMessageDialog';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { GroupChatDialog } from './components/GroupChatDialog';
 import { Icon } from './components/Icon';
 import { PhotoImage } from './components/MediaImage';
@@ -13,20 +15,33 @@ import { NewContactDialog, NewContactInput } from './components/NewContactDialog
 import { PollCreatorModal } from './components/PollCreatorModal';
 import { OfflineBanner } from './components/PWAInstallBanner';
 import { QuickSwitcherModal } from './components/QuickSwitcherModal';
+import { RemindMeModal } from './components/RemindMeModal';
+import { ScheduledManagerModal } from './components/ScheduledManagerModal';
 import { SettingsDialog } from './components/SettingsDialog';
 import { SharedMediaDrawer } from './components/SharedMediaDrawer';
 import { Sidebar } from './components/Sidebar';
 import { StarredMessagesDialog } from './components/StarredMessagesDialog';
+import { TemplatesModal } from './components/TemplatesModal';
 import { AccentColor, MessageDensity } from './data/accents';
 import { currentUser, initialConversations } from './data/initialMessages';
+import {
+  collectReferencedMediaRefs,
+  DEFAULT_FOLDERS,
+  DEFAULT_TEMPLATES,
+  formatDisappearingShort,
+} from './data/productivity';
 import { ChatWallpaperId, isValidWallpaperId } from './data/wallpapers';
 import { useVoiceRecorderAndPlayer } from './hooks/useVoiceRecorderAndPlayer';
 import {
+  ChatFolder,
   ChatMessage,
   Conversation,
   ConversationFilter,
+  DisappearingDurationSec,
   FileAttachment,
   GroupMember,
+  MessageReminder,
+  MessageTemplate,
   PhotoAttachment,
   PollAttachment,
   ReplyReference,
@@ -49,21 +64,27 @@ import {
   ACCENT_KEY,
   DENSITY_KEY,
   DRAFTS_STORAGE_KEY,
+  FOLDERS_STORAGE_KEY,
   PROFILE_STORAGE_KEY,
   READ_RECEIPTS_KEY,
   readAccent,
   readConversations,
   readDensity,
   readDrafts,
+  readFolders,
   readProfile,
   readReadReceipts,
+  readReminders,
   readScheduledMessages,
   readSoundEnabled,
+  readTemplates,
   readTheme,
   readWallpaper,
+  REMINDERS_STORAGE_KEY,
   SCHEDULED_STORAGE_KEY,
   SOUND_KEY,
   STORAGE_KEY,
+  TEMPLATES_STORAGE_KEY,
   THEME_KEY,
   WALLPAPER_KEY,
 } from './utils/storage';
@@ -127,6 +148,10 @@ function createContactReply(
 export function App() {
   const [conversations, setConversations] = useState<Conversation[]>(readConversations);
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>(readScheduledMessages);
+  const [folders, setFolders] = useState<ChatFolder[]>(readFolders);
+  const [templates, setTemplates] = useState<MessageTemplate[]>(readTemplates);
+  const [reminders, setReminders] = useState<MessageReminder[]>(readReminders);
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(
     () => conversations.find((item) => !item.archived)?.id ?? conversations[0]?.id ?? null,
   );
@@ -149,6 +174,12 @@ export function App() {
   const [wallpaperMenuOpen, setWallpaperMenuOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [foldersModalOpen, setFoldersModalOpen] = useState(false);
+  const [scheduledManagerOpen, setScheduledManagerOpen] = useState(false);
+  const [scheduledManagerTab, setScheduledManagerTab] = useState<'scheduled' | 'reminders'>('scheduled');
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [remindMessage, setRemindMessage] = useState<ChatMessage | null>(null);
   const [sharedDrawerOpen, setSharedDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pollModalOpen, setPollModalOpen] = useState(false);
@@ -252,6 +283,18 @@ export function App() {
   }, [scheduledMessages]);
 
   useEffect(() => {
+    try { localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders)); } catch { /* Storage is optional. */ }
+  }, [folders]);
+
+  useEffect(() => {
+    try { localStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(templates)); } catch { /* Storage is optional. */ }
+  }, [templates]);
+
+  useEffect(() => {
+    try { localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(reminders)); } catch { /* Storage is optional. */ }
+  }, [reminders]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* Storage is optional. */ }
   }, [theme]);
@@ -295,8 +338,16 @@ export function App() {
         setWallpaperMenuOpen(false);
         setEmojiPickerOpen(false);
         setQuickSwitcherOpen((open) => !open);
+      } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setHeaderMenuOpen(false);
+        setSidebarMenuOpen(false);
+        setWallpaperMenuOpen(false);
+        setEmojiPickerOpen(false);
+        setQuickSwitcherOpen(false);
+        setGlobalSearchOpen((open) => !open);
       } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
-        if (activeIdRef.current && !contactsDialogOpen && !settingsOpen && !quickSwitcherOpen) {
+        if (activeIdRef.current && !contactsDialogOpen && !settingsOpen && !quickSwitcherOpen && !globalSearchOpen) {
           event.preventDefault();
           setChatSearchOpen(true);
           window.requestAnimationFrame(() => chatSearchInputRef.current?.focus());
@@ -305,7 +356,7 @@ export function App() {
     };
     document.addEventListener('keydown', handleGlobalShortcuts);
     return () => document.removeEventListener('keydown', handleGlobalShortcuts);
-  }, [contactsDialogOpen, settingsOpen, quickSwitcherOpen]);
+  }, [contactsDialogOpen, settingsOpen, quickSwitcherOpen, globalSearchOpen]);
 
   const showToast = (message: string, actionLabel?: string, onAction?: () => void) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -414,6 +465,10 @@ export function App() {
     () => conversations.reduce((sum, conv) => sum + conv.messages.length, 0),
     [conversations],
   );
+  const referencedMediaRefs = useMemo(
+    () => collectReferencedMediaRefs(conversations, scheduledMessages, userProfile),
+    [conversations, scheduledMessages, userProfile],
+  );
   const activeReplyTarget = replyTarget && replyTarget.conversationId === activeId ? replyTarget.ref : null;
   const activeUnreadMarkerId = unreadMarker && unreadMarker.conversationId === activeId
     ? unreadMarker.firstUnreadMessageId
@@ -450,7 +505,10 @@ export function App() {
       if (conversationFilter === 'pinned') return Boolean(conversation.pinned);
       return true;
     });
-    const sorted = [...byTab].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+    const byFolder = activeFolderId
+      ? byTab.filter((conversation) => (conversation.folderIds ?? []).includes(activeFolderId))
+      : byTab;
+    const sorted = [...byFolder].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     if (!normalized) return sorted;
     return sorted.filter((conversation) => {
       const profile = getContactProfile(conversation);
@@ -464,7 +522,7 @@ export function App() {
         )
       );
     });
-  }, [conversations, conversationFilter, query]);
+  }, [conversations, conversationFilter, activeFolderId, query]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -642,13 +700,27 @@ export function App() {
 
   const handleExportBackup = async () => {
     try {
-      const hydrated = await exportMediaAwareData(conversations, scheduledMessages);
+      const hydrated = await exportMediaAwareData(
+        conversations,
+        scheduledMessages,
+        userProfile.avatarUrl,
+      );
       downloadFullBackup({
-        profile: userProfile,
-        settings: { theme, wallpaper, readReceiptsEnabled },
+        profile: { ...userProfile, avatarUrl: hydrated.profileAvatarUrl },
+        settings: {
+          theme,
+          wallpaper,
+          readReceiptsEnabled,
+          accent,
+          density,
+          soundEnabled,
+        },
         conversations: hydrated.conversations,
         scheduledMessages: hydrated.scheduledMessages,
         drafts,
+        folders,
+        templates,
+        reminders,
       });
       showToast('Backup downloaded');
     } catch {
@@ -660,21 +732,36 @@ export function App() {
     if (mode === 'replace') {
       clearAsyncActivity();
       await clearAllMediaBlobs();
-      const restored = await restoreMediaToIdb(payload.conversations, payload.scheduledMessages);
+      const restored = await restoreMediaToIdb(
+        payload.conversations,
+        payload.scheduledMessages,
+        payload.profile.avatarUrl,
+      );
       setConversations(restored.conversations);
       setScheduledMessages(restored.scheduledMessages);
       setDrafts(payload.drafts);
-      setUserProfile(payload.profile);
+      setUserProfile({ ...payload.profile, avatarUrl: restored.profileAvatarUrl });
       setTheme(payload.settings.theme);
       setWallpaper(payload.settings.wallpaper);
       setReadReceiptsEnabled(payload.settings.readReceiptsEnabled);
+      if (payload.settings.accent) setAccent(payload.settings.accent);
+      if (payload.settings.density) setDensity(payload.settings.density);
+      if (typeof payload.settings.soundEnabled === 'boolean') setSoundEnabled(payload.settings.soundEnabled);
+      if (payload.folders) setFolders(payload.folders);
+      if (payload.templates) setTemplates(payload.templates);
+      if (payload.reminders) setReminders(payload.reminders);
+      setActiveFolderId(null);
       const firstId = restored.conversations.find((c) => !c.archived)?.id ?? restored.conversations[0]?.id ?? null;
       setActiveId(firstId);
       setDraft(firstId ? (payload.drafts[firstId] ?? '') : '');
       setSettingsOpen(false);
       showToast('Backup restored');
     } else {
-      const restored = await restoreMediaToIdb(payload.conversations, payload.scheduledMessages);
+      const restored = await restoreMediaToIdb(
+        payload.conversations,
+        payload.scheduledMessages,
+        payload.profile.avatarUrl,
+      );
       setConversations((prev) => {
         const existingIds = new Set(prev.map((c) => c.id));
         const missing = restored.conversations.filter((c) => !existingIds.has(c.id));
@@ -686,6 +773,24 @@ export function App() {
         return [...prev, ...missing];
       });
       setDrafts((prev) => ({ ...payload.drafts, ...prev }));
+      if (payload.folders) {
+        setFolders((prev) => {
+          const ids = new Set(prev.map((f) => f.id));
+          return [...prev, ...payload.folders!.filter((f) => !ids.has(f.id))];
+        });
+      }
+      if (payload.templates) {
+        setTemplates((prev) => {
+          const ids = new Set(prev.map((t) => t.id));
+          return [...prev, ...payload.templates!.filter((t) => !ids.has(t.id))];
+        });
+      }
+      if (payload.reminders) {
+        setReminders((prev) => {
+          const ids = new Set(prev.map((r) => r.id));
+          return [...prev, ...payload.reminders!.filter((r) => !ids.has(r.id))];
+        });
+      }
       setSettingsOpen(false);
       showToast('Missing conversations merged');
     }
@@ -742,6 +847,132 @@ export function App() {
         return { ...conversation, readReceipts: !current };
       }),
     );
+  };
+
+  const updateConversationDisappearing = (id: string, duration: DisappearingDurationSec) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, disappearingDurationSec: duration || undefined }
+          : conversation,
+      ),
+    );
+    showToast(
+      duration > 0
+        ? `Disappearing messages set to ${formatDisappearingShort(duration)}`
+        : 'Disappearing messages turned off',
+    );
+  };
+
+  const handleCreateFolder = (name: string, color: string) => {
+    const id = `folder-${Date.now()}`;
+    setFolders((prev) => [...prev, { id, name, color }]);
+    showToast(`Created folder "${name}"`);
+  };
+
+  const handleUpdateFolder = (id: string, name: string, color: string) => {
+    setFolders((prev) => prev.map((folder) => (folder.id === id ? { ...folder, name, color } : folder)));
+    showToast('Folder updated');
+  };
+
+  const handleDeleteFolder = (id: string) => {
+    setFolders((prev) => prev.filter((folder) => folder.id !== id));
+    setConversations((items) =>
+      items.map((conv) =>
+        conv.folderIds?.includes(id)
+          ? { ...conv, folderIds: conv.folderIds.filter((fid) => fid !== id) }
+          : conv,
+      ),
+    );
+    if (activeFolderId === id) setActiveFolderId(null);
+    showToast('Folder deleted');
+  };
+
+  const toggleConversationFolder = (conversationId: string, folderId: string) => {
+    setConversations((items) =>
+      items.map((conv) => {
+        if (conv.id !== conversationId) return conv;
+        const existing = conv.folderIds ?? [];
+        const has = existing.includes(folderId);
+        const next = has ? existing.filter((fid) => fid !== folderId) : [...existing, folderId];
+        return { ...conv, folderIds: next.length > 0 ? next : undefined };
+      }),
+    );
+  };
+
+  const handleSaveTemplate = (input: Omit<MessageTemplate, 'id'> & { id?: string }) => {
+    if (input.id) {
+      setTemplates((prev) =>
+        prev.map((tpl) => (tpl.id === input.id ? { id: tpl.id, title: input.title, body: input.body } : tpl)),
+      );
+      showToast('Template updated');
+    } else {
+      setTemplates((prev) => [
+        ...prev,
+        { id: `tpl-${Date.now()}`, title: input.title, body: input.body },
+      ]);
+      showToast('Template saved');
+    }
+  };
+
+  const handleDeleteTemplate = (id: string) => {
+    setTemplates((prev) => prev.filter((tpl) => tpl.id !== id));
+    showToast('Template deleted');
+  };
+
+  const handleSaveReminder = (remindAtIso: string, note: string) => {
+    if (!remindMessage || !activeId) return;
+    const next: MessageReminder = {
+      id: `rem-${Date.now()}`,
+      conversationId: activeId,
+      messageId: remindMessage.messageId,
+      remindAt: remindAtIso,
+      note: note || undefined,
+      createdAt: new Date().toISOString(),
+    };
+    setReminders((prev) => [
+      ...prev.filter((r) => !(r.conversationId === activeId && r.messageId === remindMessage.messageId)),
+      next,
+    ]);
+    setRemindMessage(null);
+    showToast('Reminder set');
+  };
+
+  const handleDismissReminder = (id: string) => {
+    setReminders((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleRescheduleMessage = (id: string, offsetMinutes: number) => {
+    setScheduledMessages((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const base = Math.max(Date.now(), new Date(item.scheduledFor).getTime());
+        return { ...item, scheduledFor: new Date(base + offsetMinutes * 60 * 1000).toISOString() };
+      }),
+    );
+    showToast(`Rescheduled +${offsetMinutes}m`);
+  };
+
+  const handleSaveProfile = (nextProfile: UserProfile) => {
+    const nameChanged = nextProfile.displayName !== userProfile.displayName;
+    setUserProfile(nextProfile);
+    if (nameChanged) {
+      setConversations((items) =>
+        items.map((conv) => ({
+          ...conv,
+          messages: conv.messages.map((msg) =>
+            msg.sender.senderId === currentUser.senderId
+              ? { ...msg, sender: { ...msg.sender, displayName: nextProfile.displayName } }
+              : msg,
+          ),
+          members: conv.members?.map((member) =>
+            member.senderId === currentUser.senderId
+              ? { ...member, displayName: nextProfile.displayName }
+              : member,
+          ),
+        })),
+      );
+    }
   };
 
   const deleteConversation = (id: string) => {
@@ -1147,21 +1378,26 @@ export function App() {
       return;
     }
     const baseTime = Date.now();
+    const selfSender = { senderId: currentUser.senderId, displayName: userProfile.displayName };
+    const expiresAt = targetConv.disappearingDurationSec
+      ? new Date(baseTime + targetConv.disappearingDurationSec * 1000).toISOString()
+      : undefined;
     const newMessages: ChatMessage[] = [];
     if (note) {
       newMessages.push({
-        sender: currentUser,
+        sender: selfSender,
         messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
           : `${baseTime}-note-${Math.random().toString(36).slice(2)}`,
         sentDate: new Date(baseTime).toISOString(),
         text: note,
         status: 'sent',
+        expiresAt,
       });
     }
     sourceMessages.forEach((src, idx) => {
       newMessages.push({
-        sender: currentUser,
+        sender: selfSender,
         messageId: typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
           : `${baseTime + idx + 1}-fwd-${Math.random().toString(36).slice(2)}`,
@@ -1173,6 +1409,7 @@ export function App() {
         poll: src.poll,
         status: 'sent',
         forwarded: true,
+        expiresAt,
       });
     });
     const targetName = getContactDisplayName(targetConv);
@@ -1252,10 +1489,14 @@ export function App() {
     const messageId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const nowMs = Date.now();
+    const expiresAt = targetConversation.disappearingDurationSec
+      ? new Date(nowMs + targetConversation.disappearingDurationSec * 1000).toISOString()
+      : undefined;
     const message: ChatMessage = {
-      sender: currentUser,
+      sender: { senderId: currentUser.senderId, displayName: userProfile.displayName },
       messageId,
-      sentDate: new Date().toISOString(),
+      sentDate: new Date(nowMs).toISOString(),
       text: payload.text,
       photo: payload.photo,
       file: payload.file,
@@ -1264,6 +1505,7 @@ export function App() {
       replyTo: payload.replyTo,
       forwarded: payload.forwarded,
       status: 'sent',
+      expiresAt,
     };
     setConversations((items) => items.map((conversation) =>
       conversation.id === conversationId
@@ -1385,6 +1627,54 @@ export function App() {
     const intervalId = window.setInterval(() => flushDueScheduledMessagesRef.current(), 1000);
     return () => window.clearInterval(intervalId);
   }, [scheduledMessages.length]);
+
+  const checkDueHousekeepingRef = useRef<() => void>(() => {});
+  checkDueHousekeepingRef.current = () => {
+    const nowMs = Date.now();
+    const hasExpired = conversations.some((conv) =>
+      conv.messages.some((msg) => msg.expiresAt && new Date(msg.expiresAt).getTime() <= nowMs),
+    );
+    if (hasExpired) {
+      setConversations((items) =>
+        items.map((conv) => {
+          const kept = conv.messages.filter(
+            (msg) => !msg.expiresAt || new Date(msg.expiresAt).getTime() > nowMs,
+          );
+          return kept.length === conv.messages.length ? conv : { ...conv, messages: kept };
+        }),
+      );
+    }
+
+    const dueReminders = reminders.filter((item) => {
+      const time = new Date(item.remindAt).getTime();
+      return !Number.isNaN(time) && time <= nowMs;
+    });
+    if (dueReminders.length > 0) {
+      const dueIds = new Set(dueReminders.map((r) => r.id));
+      setReminders((prev) => prev.filter((r) => !dueIds.has(r.id)));
+      const first = dueReminders[0];
+      const conv = conversations.find((c) => c.id === first.conversationId);
+      const label = conv ? getContactDisplayName(conv) : 'Conversation';
+      if (soundEnabledRef.current && conv && !conv.muted) {
+        playMessageChime();
+      }
+      showToast(
+        first.note ? `Reminder (${label}): ${first.note}` : `Reminder from ${label}`,
+        'View',
+        () => {
+          selectConversation(first.conversationId);
+          window.setTimeout(() => jumpToMessage(first.messageId, true), 120);
+          setToast(null);
+        },
+      );
+    }
+  };
+
+  useEffect(() => {
+    checkDueHousekeepingRef.current();
+    const intervalId = window.setInterval(() => checkDueHousekeepingRef.current(), 2000);
+    return () => window.clearInterval(intervalId);
+  }, [reminders.length, conversations]);
 
   const openSchedulePopover = () => {
     setPhotoTrayOpen(false);
@@ -1611,6 +1901,16 @@ export function App() {
     );
   };
 
+  const updateContactAvatar = (id: string, avatarUrl?: string) => {
+    setConversations((items) =>
+      items.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, avatarUrl: avatarUrl || undefined }
+          : conversation,
+      ),
+    );
+  };
+
   const toggleContactBlock = (id: string) => {
     const target = conversations.find((item) => item.id === id);
     const willBlock = !target?.blocked;
@@ -1643,6 +1943,10 @@ export function App() {
     void clearAllMediaBlobs();
     setConversations(initialConversations);
     setScheduledMessages([]);
+    setFolders(DEFAULT_FOLDERS);
+    setTemplates(DEFAULT_TEMPLATES);
+    setReminders([]);
+    setActiveFolderId(null);
     setDrafts({});
     setActiveId(initialConversations[0]?.id ?? null);
     setConversationFilter('all');
@@ -1657,7 +1961,9 @@ export function App() {
     void clearAllMediaBlobs();
     setConversations([]);
     setScheduledMessages([]);
+    setReminders([]);
     setDrafts({});
+    setActiveFolderId(null);
     setActiveId(null);
     setConversationFilter('all');
     setQuery('');
@@ -1706,6 +2012,10 @@ export function App() {
         typingByConversation={typingByConversation}
         query={query}
         conversationFilter={conversationFilter}
+        folders={folders}
+        activeFolderId={activeFolderId}
+        scheduledCount={scheduledMessages.length}
+        reminderCount={reminders.length}
         theme={theme}
         userProfile={userProfile}
         mobileChatOpen={mobileChatOpen}
@@ -1714,6 +2024,14 @@ export function App() {
         onSelectConversation={selectConversation}
         onChangeQuery={setQuery}
         onChangeFilter={setConversationFilter}
+        onSelectFolder={setActiveFolderId}
+        onOpenFolders={() => setFoldersModalOpen(true)}
+        onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
+        onOpenScheduledManager={() => {
+          setScheduledManagerTab('scheduled');
+          setScheduledManagerOpen(true);
+        }}
+        onOpenTemplates={() => setTemplatesModalOpen(true)}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onOpenContacts={() => openContactsDialog(activeId)}
         onToggleSidebarMenu={() => setSidebarMenuOpen((open) => !open)}
@@ -1820,6 +2138,14 @@ export function App() {
                   contactName: activeDisplayName,
                 })
               }
+              onChangeDisappearingDuration={(duration) =>
+                updateConversationDisappearing(activeConversation.id, duration)
+              }
+              onOpenFolders={() => setFoldersModalOpen(true)}
+              onOpenScheduledManager={() => {
+                setScheduledManagerTab('scheduled');
+                setScheduledManagerOpen(true);
+              }}
             />
 
             <div className="chat-body-layout">
@@ -1830,6 +2156,8 @@ export function App() {
                   originalName={activeProfile?.originalName}
                   hasNickname={activeProfile?.hasNickname}
                   selfSenderId={currentUser.senderId}
+                  selfAvatarUrl={userProfile.avatarUrl}
+                  reminders={reminders}
                   readReceiptsEnabled={activeReadReceiptsEnabled}
                   isTyping={isActiveContactTyping}
                   unreadMarkerId={activeUnreadMarkerId}
@@ -1888,6 +2216,7 @@ export function App() {
                   onCopyText={(text) => { void copyMessageText(text); }}
                   onStartEdit={startEditMessage}
                   onDeleteMessage={deleteMessage}
+                  onOpenRemindMe={setRemindMessage}
                   onScrollMessages={handleMessageScroll}
                   onScrollToLatest={scrollToLatestMessage}
                 />
@@ -1895,6 +2224,8 @@ export function App() {
                 <ChatComposer
                   conversation={activeConversation}
                   displayName={activeDisplayName}
+                  selfSenderId={currentUser.senderId}
+                  templates={templates}
                   draft={draft}
                   activeReplyTarget={activeReplyTarget}
                   pendingPhoto={pendingPhoto}
@@ -1969,6 +2300,7 @@ export function App() {
                   onFinishRecording={voice.finishRecordingToStage}
                   onToggleVoicePlayback={voice.toggleVoicePlayback}
                   onCyclePlaybackSpeed={voice.cyclePlaybackSpeed}
+                  onOpenTemplatesManager={() => setTemplatesModalOpen(true)}
                 />
               </div>
 
@@ -2012,11 +2344,14 @@ export function App() {
       <ContactManagerDialog
         isOpen={contactsDialogOpen}
         conversations={conversations}
+        folders={folders}
         selectedContactId={selectedContactId}
         onSelectContact={setSelectedContactId}
         onClose={() => setContactsDialogOpen(false)}
         onUpdateNickname={updateContactNickname}
         onUpdatePrivateNotes={updateContactNotes}
+        onUpdateAvatar={updateContactAvatar}
+        onToggleFolder={toggleConversationFolder}
         onToggleBlock={toggleContactBlock}
         onOpenChat={openChatFromContacts}
         onCreateContact={openNewContactDialog}
@@ -2052,6 +2387,71 @@ export function App() {
             window.setTimeout(() => jumpToMessage(messageId, true), 120);
           }
         }}
+        onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
+      />
+
+      <GlobalSearchModal
+        isOpen={globalSearchOpen}
+        conversations={conversations}
+        onClose={() => setGlobalSearchOpen(false)}
+        onJumpToMessage={(conversationId, messageId) => {
+          selectConversation(conversationId);
+          if (messageId) {
+            window.setTimeout(() => jumpToMessage(messageId, true), 120);
+          }
+        }}
+        onOpenFile={setPreviewFile}
+      />
+
+      <FoldersModal
+        isOpen={foldersModalOpen}
+        folders={folders}
+        conversations={conversations}
+        onClose={() => setFoldersModalOpen(false)}
+        onCreateFolder={handleCreateFolder}
+        onUpdateFolder={handleUpdateFolder}
+        onDeleteFolder={handleDeleteFolder}
+        onToggleConversationFolder={toggleConversationFolder}
+      />
+
+      <ScheduledManagerModal
+        isOpen={scheduledManagerOpen}
+        initialTab={scheduledManagerTab}
+        conversations={conversations}
+        scheduledMessages={scheduledMessages}
+        reminders={reminders}
+        onClose={() => setScheduledManagerOpen(false)}
+        onSendScheduledNow={sendScheduledMessageNow}
+        onReschedule={handleRescheduleMessage}
+        onCancelScheduled={cancelScheduledMessage}
+        onJumpToConversation={(conversationId, messageId) => {
+          selectConversation(conversationId);
+          if (messageId) {
+            window.setTimeout(() => jumpToMessage(messageId, true), 120);
+          }
+        }}
+        onDismissReminder={handleDismissReminder}
+      />
+
+      <TemplatesModal
+        isOpen={templatesModalOpen}
+        templates={templates}
+        canInsert={Boolean(activeConversation && !activeConversation.blocked)}
+        onClose={() => setTemplatesModalOpen(false)}
+        onSaveTemplate={handleSaveTemplate}
+        onDeleteTemplate={handleDeleteTemplate}
+        onInsertTemplate={(body) => {
+          const next = draft.trim() ? `${draft.trimEnd()} ${body}` : body;
+          updateDraftText(next);
+          window.requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+      />
+
+      <RemindMeModal
+        message={remindMessage}
+        conversationName={activeDisplayName || 'Conversation'}
+        onClose={() => setRemindMessage(null)}
+        onSaveReminder={handleSaveReminder}
       />
 
       <PollCreatorModal
@@ -2094,8 +2494,9 @@ export function App() {
         defaultReadReceipts={readReceiptsEnabled}
         conversationCount={conversations.length}
         messageCount={totalMessageCount}
+        referencedMediaRefs={referencedMediaRefs}
         onClose={() => setSettingsOpen(false)}
-        onSaveProfile={setUserProfile}
+        onSaveProfile={handleSaveProfile}
         onChangeTheme={setTheme}
         onChangeAccent={setAccent}
         onChangeDensity={setDensity}

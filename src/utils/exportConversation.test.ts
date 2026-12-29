@@ -85,3 +85,48 @@ test('parseFullBackupJson validates malformed inputs and normalizes valid backup
     assert.deepEqual(valid.data.drafts, { 'weekend-crew': 'draft text' });
   }
 });
+
+test('parseFullBackupJson preserves Round 5 preferences, avatar, folders, templates, and reminders', () => {
+  const result = parseFullBackupJson(
+    JSON.stringify({
+      conversations: [sampleConversation],
+      profile: {
+        displayName: 'Alex Morgan',
+        handle: '@alexmorgan',
+        statusText: 'Available',
+        avatarUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+      settings: {
+        theme: 'light',
+        wallpaper: 'default',
+        readReceiptsEnabled: true,
+        accent: 'ocean',
+        density: 'compact',
+        soundEnabled: false,
+      },
+      folders: [{ id: 'work', name: 'Work', color: '#0f82b8' }],
+      templates: [{ id: 'tpl-1', title: 'Ack', body: 'Got it!' }],
+      reminders: [
+        {
+          id: 'rem-1',
+          conversationId: 'weekend-crew',
+          messageId: 'm1',
+          remindAt: '2026-06-01T15:00:00.000Z',
+          note: 'Follow up',
+          createdAt: '2026-06-01T12:00:00.000Z',
+        },
+      ],
+    }),
+  );
+
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.data.profile.avatarUrl, 'data:image/png;base64,iVBORw0KGgo=');
+    assert.equal(result.data.settings.accent, 'ocean');
+    assert.equal(result.data.settings.density, 'compact');
+    assert.equal(result.data.settings.soundEnabled, false);
+    assert.equal(result.data.folders?.length, 1);
+    assert.equal(result.data.templates?.length, 1);
+    assert.equal(result.data.reminders?.length, 1);
+  }
+});
